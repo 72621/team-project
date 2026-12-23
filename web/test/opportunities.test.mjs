@@ -98,3 +98,9 @@ test('引用相同原件或条款变更时不得继续推荐', () => {
   scores[0].source.text = scores[0].source.text.replace('100万元', '200万元')
   assert.match(rows()[0].reason, /条款已变更/)
 })
+
+test('重复合同记录携带其他合同原件时仍须标为冲突', () => {
+  const { input, rows } = setup()
+  input.assets.push({ ...input.assets[3], contract: input.assets[4].contract })
+  assert.ok(rows().every((r) => r.kind === 'unknown'))
+})

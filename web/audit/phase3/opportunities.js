@@ -52,9 +52,13 @@ function qualify(asset, p) {
 // Attachments with conflicting metadata are never merged into a qualified contract.
 function contracts(assets, p) {
   const map = new Map()
+  const refs = new Map()
   for (const a of assets) {
     const id = norm(a.contractId)
     if (!id) continue
+    if (!refs.has(id)) refs.set(id, new Set())
+    for (const row of [a.contract, a.acceptance].filter(anchor))
+      refs.get(id).add(JSON.stringify([row.docId, row.revision, row.rowId]))
     const prior = map.get(id)
     if (!prior) map.set(id, { ...a })
     else {
@@ -65,7 +69,7 @@ function contracts(assets, p) {
       for (const k of ['contract', 'acceptance']) if (!anchor(prior[k])) prior[k] = a[k]
     }
   }
-  return map
+  return { pool: map, refs }
 }
 
 function candidates(scores, { assets = [], policies = [] }) {
@@ -130,7 +134,7 @@ function candidates(scores, { assets = [], policies = [] }) {
       return
     }
     const cited = new Set(p.cited.map(norm))
-    const pool = contracts(assets, p)
+    const { pool, refs } = contracts(assets, p)
     if (
       [...cited].some(
         (k) => !pool.has(k) || pool.get(k).conflict || qualify(pool.get(k), p)[0] !== 'ready'
@@ -142,8 +146,7 @@ function candidates(scores, { assets = [], policies = [] }) {
     }
     const owners = new Map()
     for (const [key, asset] of pool) {
-      for (const row of [asset.contract, asset.acceptance].filter(anchor)) {
-        const ref = JSON.stringify([row.docId, row.revision, row.rowId])
+      for (const ref of refs.get(key) || []) {
         if (owners.has(ref) && owners.get(ref) !== key) {
           asset.conflict = true
           pool.get(owners.get(ref)).conflict = true
