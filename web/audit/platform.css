@@ -31,6 +31,14 @@
   border: none;
   flex: 1;
 }
+.v2 .stepper button:not(.primary):hover {
+  background: #eff5ff;
+  color: #155dc9;
+}
+.v2 .stepper button:focus-visible {
+  outline: 2px solid #155dc9;
+  outline-offset: 2px;
+}
 .v2 fieldset {
   padding: 0;
   border: 0;
