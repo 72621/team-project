@@ -1,3 +1,4 @@
+import { documentRows } from './clean.js'
 export async function api(path, data) {
   const response = await fetch(
     '/ai/' + path,
@@ -21,8 +22,8 @@ export async function api(path, data) {
 export function initialAI() {
   return {
     config: {
-      mode: 'rules',
-      model: '',
+      mode: 'local',
+      model: 'qwen3.5:4b',
       concurrency: 1,
       retries: 1,
       vectors: true,
@@ -41,7 +42,7 @@ export function blocks(docs) {
     bid = []
   for (const doc of docs) {
     const target = doc.kind === '招标文件' ? tender : bid
-    for (const row of doc.rows) {
+    for (const row of documentRows(doc)) {
       const parts = row.text.match(/[\s\S]{1,900}/gu) || []
       for (const [j, text] of parts.entries()) {
         target.push({
@@ -85,7 +86,7 @@ export function addAI(state, items, scores) {
   const sources = new Map([...tender, ...bid].map((b) => [b.id, b]))
   for (const x of ai.results) {
     const draft = ai.drafts.find((d) => d.id === x.inputId)
-    if (!draft?.confirmed) continue
+    if (!draft || (!draft.confirmed && !ai.automatic)) continue
     const source = sources.get(draft.sourceId)
     if (!source?.text.includes(draft.quote)) continue
     const manual = x.review
@@ -111,6 +112,27 @@ export function addAI(state, items, scores) {
       note: 'AI 辅助核验',
       source,
     }
+    if (ai.automatic && status === '不符合要求') {
+      const duplicate = items.find(
+        (i) =>
+          !i.ai &&
+          i.status === status &&
+          i.rule.name === draft.name &&
+          i.rule.source?.file === source.file &&
+          i.rule.source.loc === source.loc &&
+          i.rule.source.text === draft.quote &&
+          evidence.length &&
+          evidence.every((e) =>
+            i.evidence.some((r) => r.file === e.file && r.loc === e.loc && r.text === e.text)
+          )
+      )
+      if (duplicate) {
+        duplicate.reason += '。AI 建议（待复核） · ' + verdict.reason
+        duplicate.advice = [duplicate.advice, verdict.advice].filter(Boolean).join('。')
+        duplicate.aiSupport = { draft, decision: verdict }
+        continue
+      }
+    }
     items.push({
       key: JSON.stringify([
         'AI',
@@ -125,7 +147,8 @@ export function addAI(state, items, scores) {
       ]),
       title: 'AI · ' + draft.name,
       rule,
-      category: draft.veto ? '废标项' : rule.category === '评分' ? '最高分档' : '负偏离',
+      category:
+        draft.veto && !ai.automatic ? '废标项' : rule.category === '评分' ? '最高分档' : '负偏离',
       status,
       level: status === '符合要求' ? '低' : draft.veto ? '高' : '中',
       reason: verdict.reason,
@@ -135,7 +158,7 @@ export function addAI(state, items, scores) {
       review: manual ? '人工复核' : '',
       ai: { draft, decision: x.decision, review: manual, history: x.history },
     })
-    if (x.score && !/报价|基准价|价格分/.test(draft.quote)) {
+    if (!ai.automatic && x.score && !/报价|基准价|价格分/.test(draft.quote)) {
       const same = scores.find((s) => s.source.file === source.file && s.source.loc === source.loc)
       const candidate = {
         ...x.score,

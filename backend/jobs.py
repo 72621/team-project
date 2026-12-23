@@ -32,6 +32,7 @@ class Request(BaseModel):
     tender: list[Block] = Field(min_length=1)
     bid: list[Block] = []
     requirements: list[Requirement] = []
+    automatic: bool = False
 
     def check(self):
         providers.allowed(self.config)
@@ -46,7 +47,7 @@ class Request(BaseModel):
             if len({r.id for r in self.requirements}) != len(self.requirements):
                 raise ValueError("重复规则标识")
             for r in self.requirements:
-                if not r.confirmed or not r.id or r.sourceId not in source:
+                if (not r.confirmed and not (self.automatic and self.config.mode == "local")) or not r.id or r.sourceId not in source:
                     raise ValueError("须先确认原文")
                 validate_source(r, source[r.sourceId])
 

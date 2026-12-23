@@ -152,7 +152,7 @@ function restore(r, item) {
 </script>
 <template>
   <section class="rules">
-    <h2>{{ center ? '规则中心' : '重点审查设置' }}</h2>
+    <h2>{{ center ? '规则中心' : '质检范围设置' }}</h2>
     <small>个人、企业和历史经验均保存在本机浏览器，未接入企业共享。</small>
     <div v-if="!center" class="bar">
       <button

@@ -1,3 +1,4 @@
+import { sourceKey } from './phase3/coverageStats.js'
 import { builtins, clauses, extract, custom, conditionText } from './parse.js'
 import { select } from './engine.js'
 
@@ -83,10 +84,7 @@ export function projectRules(tender, previous = [], bid = []) {
     .map((r) => {
       if (
         !r.supplement ||
-        tender.some(
-          (row) =>
-            row.file === r.source.file && row.loc === r.source.loc && row.text === r.source.text
-        )
+        tender.some((row) => sourceKey(row) === sourceKey(r.source) && row.text === r.source.text)
       )
         return r
       return { ...r, enabled: false, confirmed: false, conflict: '补录条件来源已变化，请重新核对' }
@@ -150,9 +148,14 @@ export function matrix(tender, rules, config, items) {
   const active = new Set(select(rules, config).map((r) => r.id))
   const byId = new Map(rules.map((r) => [r.id, r]))
   const results = new Map()
+  const suggestions = new Map()
   const conflicts = new Map()
-  const sourceKey = (row) => JSON.stringify([row.file, row.loc, row.text])
   for (const item of items || []) {
+    if (item.ai && item.rule.source) {
+      const k = sourceKey(item.rule.source)
+      if (!suggestions.has(k)) suggestions.set(k, [])
+      suggestions.get(k).push(item)
+    }
     const id = item.rule.id
     if (!results.has(id)) results.set(id, [])
     results.get(id).push(item)
@@ -164,7 +167,9 @@ export function matrix(tender, rules, config, items) {
   }
   return tender.flatMap((row) =>
     clauses(row).map(({ part, definitions }, index) => {
-      const key = JSON.stringify([row.file, row.loc, row.text, index])
+      const key = row.rowId
+        ? JSON.stringify([sourceKey(row), row.text, index])
+        : JSON.stringify([row.file, row.loc, row.text, index])
       const decision = config.dispositions?.[key]
       const links = definitions.map((d) => byId.get(d.id)).filter(Boolean)
       if (decision?.ruleId && byId.has(decision.ruleId)) links.push(byId.get(decision.ruleId))
@@ -183,8 +188,8 @@ export function matrix(tender, rules, config, items) {
         (i) => part === row.text || (i.slot !== '主体' && hits.some((hit) => hit.slot === i.slot))
       )
       hits.push(...direct)
-      const excluded = !links.length && decision?.reason
-      const complete =
+      const excluded = !links.length && decision?.reason?.trim()
+      let complete =
         enabled.length > 0 && enabled.length === links.length && links.length >= definitions.length
       let status = '待核实'
       if (excluded) status = '人工排除'
@@ -195,6 +200,41 @@ export function matrix(tender, rules, config, items) {
       else if (!items) status = '已配置'
       else if (enabled.every((r) => results.get(r.id)?.every((i) => i.status === '符合要求')))
         status = related.length ? '待核实' : '符合要求'
+      const hints = excluded
+        ? []
+        : (suggestions.get(sourceKey(row)) || []).filter(
+            (i) => part === row.text || part.includes(i.rule.standard)
+          )
+      if (hints.length) {
+        hits.push(...hints)
+        if (
+          ['符合要求', '未识别', '待核实'].includes(status) &&
+          hints.some((i) => i.status !== '符合要求')
+        )
+          status = '待人工确认'
+      }
+      const unresolved = links.some((r) => r.conflict && !r.confirmed)
+      if (
+        unresolved ||
+        (items &&
+          enabled.some((r) => {
+            const checks = results.get(r.id)
+            return (
+              !checks?.length || checks.some((i) => !['符合要求', '不符合要求'].includes(i.status))
+            )
+          }))
+      )
+        complete = false
+      if (
+        hints.some(
+          (i) =>
+            !['符合要求', '不符合要求'].includes(i.status) ||
+            hits.some((h) => !h.ai && h.status !== i.status)
+        )
+      ) {
+        complete = false
+        status = '待人工确认'
+      }
       const locations = [
         ...new Map(
           hits
@@ -205,10 +245,19 @@ export function matrix(tender, rules, config, items) {
       ]
       return {
         key,
+        ruleIds: links.map((r) => r.id),
+        required: links.some((r) => r.priority === '必查'),
+        scoring: links.some((r) => r.category === '评分'),
+        inScope: links.some((r) => config.category === '全部' || r.category === config.category),
         row,
         part,
         status,
         reason: excluded || (related.length && !direct.length ? '同一原文有其他检查异常' : ''),
+        checks: [...new Set(hits)].map((i) => ({
+          reason: (i.ai ? 'AI 建议 · ' : '') + i.reason,
+          advice: i.advice,
+          status: i.status,
+        })),
         names: [...links.map((r) => r.name), ...direct.map((i) => i.rule.name)],
         complete,
         basis: JSON.stringify(
