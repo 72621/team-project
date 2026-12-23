@@ -15,6 +15,7 @@ export function rate(diff = {}) {
 export const pending = (x) => !['符合要求', '不适用'].includes(x.status) && x.review !== '标记误报'
 export function focusRows(run) {
   return run.rules
+    .filter((r) => !r.applicability || r.enabled || r.manual)
     .filter((r) => r.origin === '自定义' || ['必查', '重点'].includes(r.priority))
     .map((rule) => {
       const items = run.items.filter((i) => i.rule.id === rule.id)

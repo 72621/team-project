@@ -1,3 +1,4 @@
+import { matrix } from './coverage.js'
 import { pending } from './metrics.js'
 import { api } from '../browser.js'
 export const clone = (x) => JSON.parse(JSON.stringify(x))
@@ -206,6 +207,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     items,
     scores,
     files,
+    coverage: matrix(tender, rules, config, items),
     diff,
     rules,
     config,
