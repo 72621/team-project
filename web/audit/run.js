@@ -148,8 +148,10 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
         for (const x of rows)
           task.items.push({
             ...x,
-            rule: r,
-            evidence: [...new Set([r.source, ...(x.evidence || [])].filter(Boolean))],
+            rule: x.rule ?? r,
+            evidence: [
+              ...new Set([x.rule?.source ?? r.source, ...(x.evidence || [])].filter(Boolean)),
+            ],
           })
       } catch (e) {
         task.items.push(missing(r, e.message))
@@ -188,6 +190,13 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     previous && engine?.diff && !gaps.length
       ? engine.diff(previous.items.filter(pending), items)
       : compare(previous?.items || [], items)
+  // The shared engine returns stable keys. Reports use human-readable issue titles.
+  if (previous && engine?.diff && !gaps.length) {
+    const labels = new Map([...previous.items, ...items].map((x) => [x.key, x.title]))
+    for (const group of Object.keys(diff)) {
+      diff[group] = diff[group].map((key) => labels.get(key) ?? key)
+    }
+  }
   if (gaps.length && diff.fixed.length) {
     diff.unknown.push(...diff.fixed)
     diff.fixed = []
