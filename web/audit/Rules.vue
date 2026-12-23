@@ -126,14 +126,16 @@ function apply(template) {
     props.rules.push(clone(item))
     count++
   }
-  if (template.config) Object.assign(props.config, template.config)
+  if (template.config)
+    for (const k of ['mode', 'category'])
+      if (template.config[k]) props.config[k] = template.config[k]
   message.value = '已添加 ' + count + ' 条规则，保留已有项目规则'
 }
 function storeTemplate() {
   props.templates.push({
     name: templateName.value.trim(),
     rules: clone(props.rules),
-    config: clone(props.config),
+    config: { mode: props.config.mode, category: props.config.category },
   })
   templateName.value = ''
   message.value = '已保存当前项目配置'

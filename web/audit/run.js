@@ -1,3 +1,6 @@
+import { includeStandards } from './standards.js'
+import { coverageSnapshot } from './phase3/coverageStats.js'
+import { opportunitySnapshot } from './phase3/opportunities.js'
 import { documentRows } from './clean.js'
 import { addAI } from './ai.js'
 import { matrix } from './coverage.js'
@@ -172,6 +175,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
   } else items = await basic(tender, bid)
   if (scorer) scores = await scorer.score(tender, bid)
   addAI(plugins.autoAI ? { ...state, ai: plugins.autoAI } : state, items, scores)
+  includeStandards(config, tender, scores)
   if (gaps.length) {
     for (const i of items)
       if (i.status === '符合要求') {
@@ -224,6 +228,11 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     engine: engine ? 'V2' : '原版六类规则',
     scoring: !!scorer,
   })
+  run.phase3 = {
+    ...opportunitySnapshot(run.scores, state.demo29 || {}),
+    coverage: coverageSnapshot(docs, run.coverage, config),
+    opportunitiesStale: !!gaps.length,
+  }
   state.task = null
   return run
 }

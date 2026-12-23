@@ -9,7 +9,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import providers
+from . import providers, team
 from .documents import parse
 from .jobs import Queue, Request, dump
 
@@ -28,6 +28,11 @@ app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"],
 )
+
+
+app.include_router(team.host)
+app.include_router(team.router)
+app.middleware("http")(team.protect_team)
 
 
 @app.middleware("http")
@@ -75,6 +80,14 @@ def test(settings: providers.Settings):
         return {"status": "连接及 JSON 推理正常", "usage": usage}
     except Exception as e:
         raise HTTPException(422, "连接或推理失败：" + type(e).__name__)
+
+
+@app.post("/ai/outline")
+def outline(body: providers.Outline):
+    try:
+        return providers.outline(body)
+    except Exception as e:
+        raise HTTPException(422, "本机起草未完成，请检查模型或保留模板原稿 · " + type(e).__name__)
 
 
 @app.post("/ai/documents")

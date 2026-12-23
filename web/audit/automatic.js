@@ -34,9 +34,9 @@ function validateLocalConfig(state) {
   return config
 }
 
-function getDocs(state) {
+function getDocs(state, extractOnly = false) {
   const docs = blocks(state.docs)
-  if (!docs.tender.length || !docs.bid.length) throw Error('请先上传招标文件')
+  if (!docs.tender.length || (!extractOnly && !docs.bid.length)) throw Error('请先上传招标文件')
   return docs
 }
 
@@ -72,7 +72,7 @@ function buildJobResult(verifyItems, drafts, docs, config) {
 
 export async function extractDrafts(state, progress, stop, request = api) {
   const config = validateLocalConfig(state)
-  const docs = getDocs(state)
+  const docs = getDocs(state, true)
 
   if (stop?.()) throw Error('已停止')
   const extractJob = await request('tasks', {

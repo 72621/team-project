@@ -27,6 +27,23 @@ export function tables(project, run) {
   s('基本信息', [['字段', '值', '字段', '值'], ...base])
 
   const fc = run.files.map((f) => [f.name, f.kind, f.count, esc((f.warnings || []).join('；'))])
+  const snapshot = run.phase3?.coverage
+  if (snapshot) {
+    for (const file of snapshot.files)
+      for (const g of file.groups)
+        fc.push([
+          file.name,
+          '解析单元 · ' + g.kind,
+          g.done + '/' + (g.total ?? '未知'),
+          '完成 / 总数',
+        ])
+    fc.push([
+      '招标原文分类',
+      '完成 / 总数',
+      snapshot.original.done + '/' + snapshot.original.total,
+      '待分类 ' + snapshot.original.pending + ' 段',
+    ])
+  }
   if (run.coverage?.length) {
     const stats = coverageStats(run.coverage)
     fc.push([
@@ -47,7 +64,9 @@ export function tables(project, run) {
   s('文件覆盖', [['文件', '类别', '行数', '警告'], ...fc])
 
   const items = run.items || []
-  const catCount = {}
+  const catCount = {},
+    states = {}
+  for (const item of items.filter(pending)) states[item.status] = (states[item.status] || 0) + 1
   items.forEach((i) => {
     catCount[i.category] = (catCount[i.category] || 0) + 1
   })
@@ -55,6 +74,8 @@ export function tables(project, run) {
     ['类别', '数量'],
     ...Object.entries(catCount).map(([k, v]) => [k, v]),
     ['合计', items.length],
+    ['待处理构成（按检查结果）', '数量'],
+    ...Object.entries(states),
   ])
 
   s('重点审查', [
@@ -157,6 +178,7 @@ export function tables(project, run) {
       '自动',
       '区间',
       '人工',
+      '调整依据',
       '有效分',
       '可提升',
       '原因',
@@ -170,13 +192,14 @@ export function tables(project, run) {
       x.value,
       x.range,
       x.manual,
+      x.manualReason,
       actual(x),
       actual(x) == null ? '暂无法计算' : x.max - actual(x),
       x.reason,
       x.advice,
       x.evidence.map(line).join('；'),
     ]),
-    ['合计', '', '', '', '', '', total(scores)],
+    ['合计', '', '', '', '', '', '', total(scores)],
   ])
   const versions = project.audit2.runs
   const version = versions.findIndex((r) => r === run || r.date === run.date)
@@ -188,6 +211,12 @@ export function tables(project, run) {
       c.source.text,
       '条款复核',
       c.conditions.map((x) => (x.before || x.after).part + ' · ' + x.state).join('；'),
+    ]),
+    ...(run.phase3?.opportunityTasks || []).map((r) => [
+      r.status,
+      '提分材料',
+      r.action,
+      r.contractId,
     ]),
     ...items.filter(pending).map((i) => [i.review || i.status, i.title, i.advice, i.comment]),
     ...Object.entries({

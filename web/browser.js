@@ -210,8 +210,8 @@ function audit(p) {
     duration: Math.max(0.001, +((performance.now() - start) / 1000).toFixed(3)),
   }
 }
-async function draft(p, kb, ai) {
-  const rows = parse(p.tender),
+async function draft(p, kb, ai, approved) {
+  const rows = approved ? approved.map((r) => ({ ...r, tag: tag(r.text) })) : parse(p.tender),
     docs = materials(p, kb)
   if (ai && docs.length) {
     try {
@@ -288,7 +288,7 @@ export async function api(path, body) {
   }
   if (path === 'example') return example()
   if (path === 'audit') return audit(body)
-  if (path === 'draft') return draft(body.project, body.kb, body.ai)
+  if (path === 'draft') return draft(body.project, body.kb, body.ai, body.approved)
   if (path === 'reference')
     return matchAll([body.requirement], materials(body, body.kb))[0].slice(0, 3)
   const files = await import('./files.js')
