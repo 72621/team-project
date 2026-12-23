@@ -8,6 +8,22 @@
       </div>
     </section>
 
+    <section class="time-report">
+      <div v-if="versions.length" class="bar">
+        <label
+          >工时版本
+          <select v-model="selected" aria-label="工时版本">
+            <option value="">最近正式版本</option>
+            <option v-for="v in versions" :key="v.key" :value="v.key">
+              {{ v.name }} · V{{ v.number }}
+            </option>
+          </select>
+        </label>
+        <span class="muted">{{ current.name }} · V{{ current.number }} · 只读快照</span>
+      </div>
+      <TimePanel readonly :snapshot="current?.time" />
+    </section>
+
     <!-- 风险分布 + 占比 + 趋势 -->
     <section class="panel risk-layout">
       <div class="risk-block">
@@ -32,7 +48,7 @@
         </div>
       </div>
       <div class="risk-block">
-        <div class="block-title">质检耗时趋势（秒）</div>
+        <div class="block-title">引擎运行耗时（秒）</div>
         <div class="trend" v-if="durationTrend.length">
           <span
             v-for="(d, i) in durationTrend"
@@ -101,7 +117,8 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import TimePanel from './phase3/TimePanel.vue'
 import { actual, total, rate, pending } from './metrics.js'
 
 const props = defineProps({
@@ -111,6 +128,27 @@ const props = defineProps({
 const emit = defineEmits(['open'])
 
 const nonDemo = computed(() => props.projects.filter((p) => !p.demo))
+
+const selected = ref('')
+const versions = computed(() =>
+  nonDemo.value
+    .flatMap((p) =>
+      (p.audit2?.runs || []).map((r, i) => {
+        const t = r.phase3?.time
+        return {
+          name: p.name,
+          number: i + 1,
+          key: JSON.stringify([p.id, i]),
+          date: r.date,
+          time: t && !t.demo && t.projectId === p.id && t.version === i + 1 ? t : undefined,
+        }
+      })
+    )
+    .sort((a, b) => b.date - a.date)
+)
+const current = computed(
+  () => versions.value.find((v) => v.key === selected.value) || versions.value[0]
+)
 
 const metrics = computed(() => {
   const prj = nonDemo.value
@@ -179,6 +217,7 @@ const levelDist = computed(() => {
 const durationTrend = computed(() => {
   const runs = nonDemo.value
     .flatMap((p) => p.audit2?.runs || [])
+    .filter((r) => Number.isFinite(r.duration) && r.duration >= 0)
     .sort((a, b) => (a.date || 0) - (b.date || 0))
     .slice(-8)
   if (!runs.length) return []
@@ -245,6 +284,12 @@ function formatTime(ts) {
 </script>
 
 <style scoped>
+.time-report {
+  min-width: 0;
+}
+.time-report select {
+  max-width: 100%;
+}
 .dashboard {
   display: flex;
   flex-direction: column;
