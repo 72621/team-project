@@ -61,36 +61,79 @@
         <div v-else class="muted empty-inner">暂无版本数据</div>
       </div>
 
+      <section v-if="runs.length > 1" class="panel">
+        <div class="bar">
+          <h3>条款整改对照</h3>
+          <select v-model="version" aria-label="对照版本">
+            <option v-for="(_, i) in runs.slice(1)" :key="i" :value="i + 1">
+              V{{ i + 1 }} → V{{ i + 2 }}
+            </option>
+          </select>
+        </div>
+        <p class="muted">
+          按原条款汇总，展开可查看各条件和两版证据。停用、变更依据或证据不足均不能确认整改。
+        </p>
+        <details
+          class="change"
+          v-for="(change, i) in changes"
+          :key="version + '-' + i"
+          :open="i === 0"
+        >
+          <summary>
+            <b>{{ change.status }}</b
+            >　{{ change.source.text }}　<span v-if="change.total"
+              >已解决 {{ change.fixed }} / {{ change.total }}</span
+            >
+          </summary>
+          <div v-for="(c, k) in change.conditions" :key="k">
+            <p>{{ c.before?.part || c.after?.part }} · {{ c.state }}</p>
+            <div class="versions">
+              <article v-for="(entry, j) in [c.before, c.after]" :key="j">
+                <strong>V{{ version + j }} · {{ entry?.status || '未匹配' }}</strong>
+                <button
+                  v-for="(ev, n) in entry?.evidenceRows"
+                  :key="n"
+                  @click="emit('preview', ev, true)"
+                >
+                  {{ ev.file }} · {{ ev.loc }}　{{ ev.text }}
+                </button>
+                <small v-if="!entry?.evidenceRows?.length">暂无可定位的投标证据</small>
+              </article>
+            </div>
+          </div>
+        </details>
+        <p v-if="!changes.length" class="muted">无可对照的风险条款，旧版报告可能缺少覆盖快照。</p>
+      </section>
       <div class="panel">
         <div class="bar">
-          <span class="section-title">整改追踪</span>
+          <span class="section-title">最新两版 · 按检查项追踪</span>
         </div>
-        <div v-if="latestDiff" class="diff-grid">
+        <div v-if="latestDiff && runs.length > 1" class="diff-grid">
           <div class="diff-col">
             <div class="diff-title">已整改</div>
             <ul>
-              <li v-for="item in latestDiff.fixed" :key="item">{{ item }}</li>
+              <li v-for="(item, n) in latestDiff.fixed" :key="n">{{ item }}</li>
               <li v-if="!latestDiff.fixed.length" class="muted">无</li>
             </ul>
           </div>
           <div class="diff-col">
             <div class="diff-title">未整改</div>
             <ul>
-              <li v-for="item in latestDiff.remain" :key="item">{{ item }}</li>
+              <li v-for="(item, n) in latestDiff.remain" :key="n">{{ item }}</li>
               <li v-if="!latestDiff.remain.length" class="muted">无</li>
             </ul>
           </div>
           <div class="diff-col">
             <div class="diff-title">新增</div>
             <ul>
-              <li v-for="item in latestDiff.added" :key="item">{{ item }}</li>
+              <li v-for="(item, n) in latestDiff.added" :key="n">{{ item }}</li>
               <li v-if="!latestDiff.added.length" class="muted">无</li>
             </ul>
           </div>
           <div class="diff-col">
             <div class="diff-title">无法确认</div>
             <ul>
-              <li v-for="item in latestDiff.unknown" :key="item">{{ item }}</li>
+              <li v-for="(item, n) in latestDiff.unknown" :key="n">{{ item }}</li>
               <li v-if="!latestDiff.unknown.length" class="muted">无</li>
             </ul>
           </div>
@@ -118,14 +161,21 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { reviewRows } from './review.js'
 import { actual, total, rate, pending } from './metrics.js'
 
 const props = defineProps({
   runs: { type: Array, default: () => [] },
   index: { type: Number, default: -1 },
 })
-const emit = defineEmits(['select', 'revise'])
+const emit = defineEmits(['select', 'revise', 'preview'])
+const version = ref(props.runs.length - 1)
+watch(
+  () => props.runs.length,
+  (n) => (version.value = n - 1)
+)
+const changes = computed(() => reviewRows(props.runs[version.value - 1], props.runs[version.value]))
 
 const formattedRuns = computed(() => {
   if (!props.runs || !props.runs.length) return []
@@ -214,6 +264,38 @@ function statusClass(status) {
 </script>
 
 <style scoped>
+.change {
+  padding: 14px 4px;
+  border-top: 1px solid #d6e4f1;
+}
+.change summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.change summary b {
+  color: #854307;
+}
+.versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.versions article {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  background: #f1f6fb;
+  padding: 14px;
+  border-radius: 10px;
+  min-width: 0;
+}
+.versions button {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+
 .recheck {
   display: flex;
   flex-direction: column;

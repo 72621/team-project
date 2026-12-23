@@ -5,7 +5,11 @@ const topics = [
   ['公告发布日期', '商务', /公告.*(日期|发布|时间)|发布.*公告/],
   ['招标文件获取时间', '商务', /(获取|领取|发售|下载|购买).*文件|文件.*(获取|发售|领取|下载)/],
   ['投标截止及开标时间', '商务', /投标截止|递交.*截止|开标时间|开标日期/],
-  ['资格审查办法', '资格', /资格审查|资格要求|投标人资格|资格条件|营业执照|企业资质/],
+  [
+    '资格审查办法',
+    '资格',
+    /资格审查|资格要求|投标人资格|资格条件|营业执照|企业资质|体系认证|认证证书/,
+  ],
   ['废标及否决', '资格', /废标|否决|无效投标|投标无效|实质性|★/],
   ['财务报告', '资格', /财务|审计报告|资产负债表/],
   ['企业信誉查询', '资格', /信誉|信用|失信|查询时间|打印日期|报告生成时间/],
@@ -13,7 +17,7 @@ const topics = [
   [
     '技术参数及设备',
     '技术',
-    /设备|技术|参数|型号|带宽|吞吐量|时延|延迟|功耗|可用率|日志留存|IPv6|IPv4/i,
+    /设备|技术|参数|型号|带宽|吞吐量|时延|延迟|功耗|可用率|日志留存|内存|容量|频率|主频|功率|IPv6|IPv4|支持.{1,24}协议/i,
   ],
   ['项目经理资格', '人员', /项目经理|项目负责人/],
   ['项目人员证书', '人员', /人员|职称|社保|工程师|执业资格/],
@@ -113,7 +117,7 @@ function fragments(raw) {
     for (const token of chunks) {
       const next = token.replace(/^(?:并且|以及|同时|且|及|和|、)/, '').trim()
       const independent =
-        /^(?:[★*]?\s*)?(?:\d+(?:分钟|小时)内(?:响应|恢复|到场)|故障|响应|恢复|修复|到场|交付|工期|质保|保修|服务期|设备|带宽|功耗|时延|须|必须|不得|应当|需提供|项目经理|技术参数|证书|付款)/.test(
+        /^(?:[★*]?\s*)?(?:\d+(?:分钟|小时)内(?:响应|恢复|到场)|故障|响应|恢复|修复|到场|交付|工期|质保|保修|服务期|设备|带宽|功耗|时延|主链路|备用链路|备链路|内存|容量|频率|主频|支持|须|必须|不得|应当|需提供|项目经理|技术参数|证书|付款)/.test(
           next
         )
       if (
@@ -130,8 +134,15 @@ function fragments(raw) {
   }
   return parts.length < 2 ? [raw] : parts
 }
+export const conditionText = (text) =>
+  normalize(
+    text.replace(
+      /^\s*(?:\d+(?:\.\d+)*(?:[.](?!\d)|[、)）])|第[一二三四五六七八九十百\d]+条)\s*/,
+      ''
+    )
+  )
 export function clauses(row) {
-  return fragments(row.text).map((part, index) => {
+  return fragments(row.text).map((part) => {
     const text = normalize(part)
     const found = metrics.filter(([, pattern]) => pattern.test(text))
     let matches = topics.filter(([, , pattern]) => pattern.test(text))
@@ -140,15 +151,13 @@ export function clauses(row) {
     } else if (scoreLine.test(text)) {
       matches = matches.filter(([name]) => name === '评标办法与评分表' || name === '废标及否决')
     }
+    // A page break, clause number or sibling reordering must not transfer a decision.
+    const identity = conditionText(part)
+    const scope = conditionText(row.chapter || '')
     const definitions = matches.map(([name, category]) => ({
       name,
       category,
-      id:
-        'tender-' +
-        name +
-        '-' +
-        normalize(row.text) +
-        (part === row.text ? '' : '/' + index + '-' + text),
+      id: 'tender-' + name + '-' + identity + (scope && scope !== identity ? '@' + scope : ''),
     }))
     return { part, definitions }
   })

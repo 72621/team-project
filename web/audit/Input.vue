@@ -81,6 +81,7 @@ async function show(doc, n = 1) {
     }
   }
 }
+defineExpose({ show, canShow: (doc) => sources.has(doc.id) && /\.pdf$/i.test(doc.name) })
 function selectRow(r) {
   emit('preview', r)
   viewer.value.close()
@@ -142,25 +143,31 @@ function selectRow(r) {
       >
       <p v-for="(message, i) in doc.warnings" :key="i" role="alert">待核实 · {{ message }}</p>
     </article>
-    <dialog ref="viewer">
-      <template v-if="current">
-        <header>
-          <b>{{ current.name }}</b><button @click="viewer.close()">关闭</button>
-        </header>
-        <template v-if="/\.pdf$/i.test(current.name) && sources.has(current.id)">
-          <form @submit.prevent="show(current, page)">
-            <input type="number" v-model.number="page" min="1" required aria-label="页码" /><button>
-              查看原页
-            </button>
-          </form>
-          <p v-if="previewError" role="alert">{{ previewError }}</p>
-          <canvas :key="page" v-show="!previewError" ref="canvas" />
+    <Teleport to="body"
+      ><dialog ref="viewer">
+        <template v-if="current">
+          <header>
+            <b>{{ current.name }}</b><button @click="viewer.close()">关闭</button>
+          </header>
+          <template v-if="/\.pdf$/i.test(current.name) && sources.has(current.id)">
+            <form @submit.prevent="show(current, page)">
+              <input
+                type="number"
+                v-model.number="page"
+                min="1"
+                required
+                aria-label="页码"
+              /><button>查看原页</button>
+            </form>
+            <p v-if="previewError" role="alert">{{ previewError }}</p>
+            <canvas :key="page" v-show="!previewError" ref="canvas" />
+          </template>
+          <button class="rowText" v-for="(r, i) in current.rows" :key="i" @click="selectRow(r)">
+            {{ r.chapter }} · {{ r.loc }}　{{ r.text }}
+          </button>
         </template>
-        <button class="rowText" v-for="(r, i) in current.rows" :key="i" @click="selectRow(r)">
-          {{ r.chapter }} · {{ r.loc }}　{{ r.text }}
-        </button>
-      </template>
-    </dialog>
+      </dialog></Teleport
+    >
   </section>
 </template>
 <style scoped>
