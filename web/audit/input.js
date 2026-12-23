@@ -26,6 +26,12 @@ export const kinds = [
 export const accept = '.pdf,.docx,.xlsx,.png,.jpg,.jpeg,.txt'
 export function replaceDocs(docs, items, id) {
   if (id && !docs.some((d) => d.id === id)) throw Error('原文件已移除')
+  // Input.vue assigns the uploaded document ID after enhanced parsing.
+  for (const d of items)
+    if (d.revision) {
+      for (const group of [d.rows, d.units, d.ignoredRows])
+        for (const row of group || []) row.docId = d.id
+    }
   return id ? docs.flatMap((d) => (d.id === id ? items : [d])) : [...docs, ...items]
 }
 
@@ -63,14 +69,50 @@ export async function previewPdf(file, page, canvas) {
 export async function decode(file, kind, progress = () => {}) {
   const ext = file.name.split('.').pop().toLowerCase()
   if (!accept.split(',').includes('.' + ext)) throw Error('不支持此文件格式')
+  const id = crypto.randomUUID(),
+    revision = crypto.randomUUID(),
+    units = []
+  function unit(kind, loc, page, start, reason = '', unknownTotal = false) {
+    const rowIds = rows.slice(start).map((r) => r.rowId)
+    const status = reason ? (rowIds.length ? 'partial' : 'failed') : rowIds.length ? 'ok' : 'blank'
+    units.push({
+      id: revision + '/u' + units.length,
+      docId: id,
+      revision,
+      kind,
+      loc,
+      page,
+      rowIds,
+      status,
+      reason,
+      unknownTotal,
+    })
+  }
   const rows = [],
     warnings = []
   let chapter = '',
     worker
   const warn = (msg) => warnings.push(msg)
-  function add(raw, loc, { page = null, scan = false, heading = false, chapter: section } = {}) {
+  function add(
+    raw,
+    loc,
+    {
+      page = null,
+      scan = false,
+      heading = false,
+      chapter: section,
+      unitKind,
+      reason,
+      unknownTotal,
+      ...info
+    } = {}
+  ) {
     const text = raw.trim()
-    if (!/[\p{L}\p{N}]/u.test(text)) return
+    const start = rows.length
+    if (!/[\p{L}\p{N}]/u.test(text)) {
+      if (unitKind) unit(unitKind, loc, page, start, reason, unknownTotal)
+      return
+    }
     if (
       heading ||
       /^(第[一二三四五六七八九十百\d]+[章节篇册]|[一二三四五六七八九十]+、|[1-9]\d*[.、\s](?!\d)).{1,70}$/.test(
@@ -78,7 +120,23 @@ export async function decode(file, kind, progress = () => {}) {
       )
     )
       chapter = text
-    rows.push({ file: file.name, kind, loc, page, chapter: section ?? chapter, text, scan })
+    rows.push({
+      ...info,
+      docId: id,
+      revision,
+      rowId: revision + '/r' + start,
+      start: 0,
+      end: text.length,
+      method: scan ? 'OCR' : '浏览器文本',
+      file: file.name,
+      kind,
+      loc,
+      page,
+      chapter: section ?? chapter,
+      text,
+      scan,
+    })
+    if (unitKind) unit(unitKind, loc, page, start, reason, unknownTotal)
   }
   async function lines(text, label = '', options = {}) {
     const list = text.split(/\r\n?|\n/)
@@ -106,10 +164,36 @@ export async function decode(file, kind, progress = () => {}) {
           })
         )
       }
-      const { data } = await withTimeout(worker.recognize(image))
+      const { data } = await withTimeout(worker.recognize(image, {}, { text: true, blocks: true }))
       if (!/[\p{L}\p{N}]/u.test(data.text) || data.confidence < 45)
         throw Error('无可靠文字，请上传清晰扫描件')
-      await lines(data.text, label + ' · OCR · ', { page, scan: true })
+      const fragments = data.blocks?.flatMap((b) => b.paragraphs.flatMap((p) => p.lines)) || []
+      if (fragments.length) {
+        fragments.forEach(({ text, bbox, confidence }, i) => {
+          const { x0, y0, x1, y1 } = bbox
+          if (confidence < 75) warn(label + ' OCR 第 ' + (i + 1) + ' 行置信度低，请人工核实')
+          add(text, label + ' · OCR · 第 ' + (i + 1) + ' 行', {
+            page,
+            scan: true,
+            confidence: confidence / 100,
+            boxes: [
+              {
+                x: x0 / image.width,
+                y: y0 / image.height,
+                w: (x1 - x0) / image.width,
+                h: (y1 - y0) / image.height,
+              },
+            ],
+          })
+        })
+        return
+      }
+      if (data.confidence < 75) warn(label + ' OCR 置信度低，请人工核实')
+      await lines(data.text, label + ' · OCR · ', {
+        page,
+        scan: true,
+        confidence: data.confidence / 100,
+      })
     } catch (e) {
       warn(label + ' OCR 失败，需人工核实：' + (e.message || String(e)))
     }
@@ -124,7 +208,7 @@ export async function decode(file, kind, progress = () => {}) {
       } catch {
         text = new TextDecoder('gb18030').decode(bytes)
       }
-      await lines(text)
+      await lines(text, '', { unitKind: 'line' })
     } else if (['docx', 'xlsx'].includes(ext)) {
       await office(new Uint8Array(await file.arrayBuffer()), ext, add, warn, progress)
     } else if (ext === 'pdf') {
@@ -132,21 +216,29 @@ export async function decode(file, kind, progress = () => {}) {
       try {
         for (let i = 1; i <= pdf.numPages; i++) {
           let page
+          const start = rows.length,
+            w = warnings.length
           try {
             page = await pdf.getPage(i)
-            let text = ''
-            for (const item of (await page.getTextContent()).items)
-              text += (item.str || '') + (item.hasEOL ? '\n' : '')
-            // Headers and page numbers alone are insufficient on scanned pages.
-            if (text.replace(/[^\p{L}]/gu, '').length < 8) {
-              const before = rows.length
+            const items = (await page.getTextContent()).items
+            const view = page.getViewport({ scale: 1 })
+            const lines = pdfLines(items, view)
+            if (
+              lines
+                .map((l) => l.text)
+                .join('')
+                .replace(/[^\p{L}]/gu, '').length < 8
+            ) {
               await scan(await render(page, document.createElement('canvas')), i)
-              if (rows.length !== before) continue
+              if (rows.length !== start) continue
             }
-            await lines(text, '第 ' + i + ' 页 · ', { page: i })
+            lines.forEach(({ text, boxes }, n) =>
+              add(text, '第 ' + i + ' 页 · 第 ' + (n + 1) + ' 行', { page: i, boxes })
+            )
           } catch (e) {
             warn('第 ' + i + ' 页解析失败，需人工核实：' + e.message)
           } finally {
+            unit('page', '第 ' + i + ' 页', i, start, warnings.slice(w).join('；'))
             page?.cleanup()
             progress(i / pdf.numPages)
           }
@@ -169,11 +261,65 @@ export async function decode(file, kind, progress = () => {}) {
       } catch {
         warn('图片解码失败，请重新上传')
       }
+      unit('image', '图片', null, 0, warnings.join('；'))
     }
   } finally {
     await worker?.terminate()
   }
   if (!rows.length && !warnings.length) warn('未识别到有效正文，请人工核实')
   progress(1)
-  return { id: crypto.randomUUID(), name: file.name, kind, rows, warnings }
+  return { id, revision, units, parser: '浏览器', name: file.name, kind, rows, warnings }
+}
+
+// Compose text and page transforms, including rotated pages. Keep each item's
+// UTF-16 range relative to the trimmed line for downstream precise selection.
+export function pdfLines(items, view) {
+  const lines = []
+  let text = '',
+    boxes = []
+  function flush() {
+    const offset = text.length - text.trimStart().length,
+      length = text.trim().length
+    lines.push({
+      text: text.trim(),
+      boxes: boxes
+        .map((b) => ({
+          ...b,
+          start: Math.max(0, b.start - offset),
+          end: Math.min(length, b.end - offset),
+        }))
+        .filter((b) => b.start < b.end),
+    })
+    text = ''
+    boxes = []
+  }
+  for (const item of items) {
+    if (!item.str && !item.hasEOL) continue
+    const start = text.length
+    text += item.str || ''
+    if (item.str?.trim() && item.transform) {
+      const [a, b, c, d, x, y] = item.transform
+      const scale = Math.hypot(a, b)
+      if (scale > 0 && item.width > 0) {
+        const dx = (a * item.width) / scale,
+          dy = (b * item.width) / scale
+        const corners = [
+          [x, y],
+          [x + dx, y + dy],
+          [x + c, y + d],
+          [x + dx + c, y + dy + d],
+        ].map(([u, v]) => view.convertToViewportPoint(u, v))
+        const xs = corners.map((p) => p[0] / view.width),
+          ys = corners.map((p) => p[1] / view.height)
+        const left = Math.max(0, Math.min(...xs)),
+          top = Math.max(0, Math.min(...ys))
+        const w = Math.min(1, Math.max(...xs)) - left,
+          h = Math.min(1, Math.max(...ys)) - top
+        if (w > 0 && h > 0) boxes.push({ x: left, y: top, w, h, start, end: text.length })
+      }
+    }
+    if (item.hasEOL) flush()
+  }
+  if (text) flush()
+  return lines
 }

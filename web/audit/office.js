@@ -60,10 +60,15 @@ export async function office(bytes, ext, add, warn, progress) {
           .map((cell) => nodes(cell, 'p').map(content).join(' '))
           .join(' | ')
       }
+      let reason = ''
       if (nodes(container, 'drawing').length || nodes(container, 'pict').length)
-        warn(loc + ' 含嵌入图片，请另传图片进行识别')
+        warn((reason = loc + ' 含嵌入图片，请另传图片进行识别'))
       const style = nodes(p, 'pStyle')[0]?.getAttribute('w:val')
-      add(text, loc, { heading: !tr && /^(Heading|标题)\s*\d+$/i.test(style) })
+      add(text, loc, {
+        unitKind: tr ? 'tableRow' : 'paragraph',
+        reason,
+        heading: !tr && /^(Heading|标题)\s*\d+$/i.test(style),
+      })
     })
     return
   }
@@ -87,19 +92,29 @@ export async function office(bytes, ext, add, warn, progress) {
         rows,
         (row, i) => {
           const loc = name + ' · 第 ' + (row.getAttribute('r') || i + 1) + ' 行'
+          let reason = ''
           const cells = nodes(row, 'c').map((c) => {
             const type = c.getAttribute('t'),
               value = nodes(c, 'v')[0]?.textContent
-            if (value === undefined && nodes(c, 'f').length) warn(loc + ' 公式缺少缓存值，请核实')
+            if (value === undefined && nodes(c, 'f').length)
+              warn((reason = loc + ' 公式缺少缓存值，请核实'))
             return type === 's' ? strings[value] : type === 'inlineStr' ? content(c) : value
           })
-          add(cells.join(' | '), loc, { chapter: name })
+          add(cells.join(' | '), loc, {
+            chapter: name,
+            unitKind: 'sheetRow',
+            reason,
+            cells,
+            refs: nodes(row, 'c').map((c) => c.getAttribute('r')),
+          })
         },
         index,
         sheets.length
       )
     } catch (e) {
-      warn(name + ' 解析失败：' + e.message)
+      const reason = name + ' 解析失败：' + e.message
+      warn(reason)
+      add('', name, { unitKind: 'sheetRow', reason, unknownTotal: true })
     }
   }
 }

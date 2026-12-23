@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from threading import Lock
 from zipfile import ZipFile
+from uuid import uuid4
 
 import numpy as np
 import pymupdf
@@ -43,16 +44,80 @@ def ocr(blob):
             return max(options, key=lambda x: x[0])
 
 
+def normalized(rect, bounds):
+    rect = pymupdf.Rect(rect) & bounds
+    if rect.is_empty:
+        return []
+    return [
+        dict(
+            x=(rect.x0 - bounds.x0) / bounds.width,
+            y=(rect.y0 - bounds.y0) / bounds.height,
+            w=rect.width / bounds.width,
+            h=rect.height / bounds.height,
+        )
+    ]
+
+
+def scan_bounds(points, angle, width, height, clip):
+    # Pillow rotates counterclockwise with expand=True. Undo before crop translation.
+    def inverse(x, y):
+        return {
+            0: (x, y),
+            90: (width - y, x),
+            180: (width - x, height - y),
+            270: (y, height - x),
+        }[angle]
+
+    coords = [inverse(float(x), float(y)) for x, y in points]
+    xs = [clip.x0 + x * clip.width / width for x, _ in coords]
+    ys = [clip.y0 + y * clip.height / height for _, y in coords]
+    return pymupdf.Rect(min(xs), min(ys), max(xs), max(ys))
+
+
 def parse(blob, name, kind):
     rows, warnings = [], []
     chapter = []
+    doc_id, revision = str(uuid4()), str(uuid4())
+    units, ignored = [], []
+    viewport = None
+
+    def finish(unit_kind, loc, start, warning_start, page=None):
+        ids = [r["rowId"] for r in rows[start:]]
+        reason = "；".join(warnings[warning_start:])
+        status = (
+            ("partial" if ids else "failed") if reason else ("ok" if ids else "blank")
+        )
+        units.append(
+            dict(
+                id=f"{revision}/u{len(units)}",
+                docId=doc_id,
+                revision=revision,
+                kind=unit_kind,
+                loc=loc,
+                page=page,
+                status=status,
+                reason=reason,
+                rowIds=ids,
+            )
+        )
 
     def add(text, loc, page=None, **extra):
         if not text.strip():
             return
-        rows.append(
+        target = ignored if extra.pop("ignored", False) else rows
+        if viewport and extra.get("bbox") and "boxes" not in extra:
+            extra["boxes"] = normalized(
+                pymupdf.Rect(extra["bbox"]) * viewport.rotation_matrix, viewport.rect
+            )
+        target.append(
             dict(
                 text=text.strip(),
+                docId=doc_id,
+                revision=revision,
+                rowId=f"{revision}/r{len(rows) + len(ignored)}",
+                start=0,
+                end=len(text.strip().encode("utf-16-le")) // 2,
+                method="OCR" if extra.get("scan") else "本机文本",
                 loc=loc,
                 file=name,
                 kind=kind,
@@ -67,6 +132,11 @@ def parse(blob, name, kind):
             confidence, angle, lines = ocr(data)
             if not lines or confidence < 0.5:
                 raise ValueError()
+            with Image.open(BytesIO(data)) as raw:
+                image = ImageOps.exif_transpose(raw)
+                image.thumbnail((3000, 3000))
+                width, height = image.size
+            clip = pymupdf.Rect(bbox or [0, 0, width, height])
             for i, (box, text, score) in enumerate(lines, 1):
                 if float(score) < 0.75:
                     warnings.append(f"{loc} OCR 第{i}行置信度低，请核实")
@@ -78,17 +148,22 @@ def parse(blob, name, kind):
                     confidence=round(float(score), 3),
                     rotation=angle,
                     ocrBox=np.asarray(box).tolist(),
+                    boxes=normalized(
+                        scan_bounds(box, angle, width, height, clip),
+                        viewport.rect if viewport else clip,
+                    ),
                     bbox=bbox,
                 )
         except Exception:
             warnings.append(loc + " 图片识别失败，请补录原文")
 
-    def table(grid, label, page=None, box=None, headers=None):
+    def table(grid, label, page=None, box=None, headers=None, row_boxes=None):
         clean = [[str(x or "").strip() for x in cells] for cells in grid]
         if not clean:
             return []
         heads = headers or clean[0]
         for n, cells in enumerate(clean, 1):
+            start, w = len(rows), len(warnings)
             line = " | ".join(cells)
             if any(cells):
                 add(
@@ -99,8 +174,10 @@ def parse(blob, name, kind):
                     table=label,
                     headers=heads,
                     cells=cells,
-                    bbox=box,
+                    bbox=row_boxes[n - 1] if row_boxes else box,
                 )
+            if page is None:
+                finish("tableRow", f"{label} · 第 {n} 行", start, w)
         return heads
 
     ext = Path(name).suffix.lower()
@@ -143,13 +220,17 @@ def parse(blob, name, kind):
                 m = re.match(r"(?:Heading|标题)\s*(\d+)", style, re.I)
                 if m:
                     chapter[:] = chapter[: int(m[1]) - 1] + [node.text.strip()]
+                start, w = len(rows), len(warnings)
                 add(node.text, loc)
+                finish("paragraph", loc, start, w)
             for n, el in enumerate(node._element.iter(qn("a:blip")), 1):
+                start, w = len(rows), len(warnings)
                 part = doc.part.related_parts.get(el.get(qn("r:embed")))
                 if part:
                     scan(part.blob, loc + f" · 图片 {n}")
                 else:
                     warnings.append(loc + " 外链图片未读取")
+                finish("image", loc + f" · 图片 {n}", start, w)
     elif ext == ".pdf":
         with pymupdf.open(stream=blob, filetype="pdf") as pdf:
             if pdf.needs_pass:
@@ -163,20 +244,25 @@ def parse(blob, name, kind):
                 return re.sub(r"\d+", "#", s.strip())
 
             if len(pdf) >= 3:
-                for page in pdf:
-                    margin.update(
-                        {
-                            signature(b[4])
-                            for b in page.get_text("blocks")
-                            if b[6] == 0 and edge(page, b)
-                        }
-                    )
+                for index in range(len(pdf)):
+                    try:
+                        page = pdf[index]
+                        margin.update(
+                            {
+                                signature(b[4])
+                                for b in page.get_text("blocks")
+                                if b[6] == 0 and edge(page, b)
+                            }
+                        )
+                    except Exception:
+                        # The per-page pass below records parse failures.
+                        continue
             last = None
-            for page in pdf:
-                number = page.number + 1
+            for number in range(1, len(pdf) + 1):
                 label = f"第 {number} 页"
-                start = len(rows)
+                start, w = len(rows), len(warnings)
                 try:
+                    viewport = page = pdf[number - 1]
                     boxes = []
                     try:
                         tables = page.find_tables().tables
@@ -219,6 +305,9 @@ def parse(blob, name, kind):
                             number,
                             bounds,
                             last[2] if continuation else None,
+                            [list(r.bbox) for r in t.rows]
+                            if len(t.rows) == len(grid)
+                            else None,
                         )
                         last = (
                             number,
@@ -227,17 +316,24 @@ def parse(blob, name, kind):
                             title,
                         )
                         boxes.append(pymupdf.Rect(bounds))
-                    for j, b in enumerate(page.get_text("blocks", sort=True), 1):
-                        if b[6] != 0 or any(
-                            rect.contains(pymupdf.Rect(b[:4])) for rect in boxes
-                        ):
-                            continue
-                        if edge(page, b) and margin[signature(b[4])] >= max(
-                            3, len(pdf) * 0.6
-                        ):
-                            continue
-                        for k, line in enumerate(b[4].splitlines(), 1):
-                            if re.match(
+                    blocks = page.get_text(
+                        "dict", flags=pymupdf.TEXTFLAGS_TEXT, sort=True
+                    )["blocks"]
+                    for j, b in enumerate(blocks, 1):
+                        strings = [
+                            "".join(span["text"] for span in line["spans"])
+                            for line in b["lines"]
+                        ]
+                        header = edge(page, b["bbox"]) and margin[
+                            signature("\n".join(strings))
+                        ] >= max(3, len(pdf) * 0.6)
+                        for k, (line, data) in enumerate(zip(strings, b["lines"]), 1):
+                            if any(
+                                rect.contains(pymupdf.Rect(data["bbox"]))
+                                for rect in boxes
+                            ):
+                                continue
+                            if not header and re.match(
                                 r"^第[一二三四五六七八九十\d]+章.{1,60}$", line
                             ):
                                 chapter[:] = [line]
@@ -245,10 +341,13 @@ def parse(blob, name, kind):
                                 line,
                                 f"{label} · 块 {j} 行 {k}",
                                 number,
-                                bbox=list(b[:4]),
+                                bbox=list(data["bbox"]),
+                                ignored=header,
                             )
                     images = page.get_image_info()
                     if len(rows) == start:
+                        if not images and not blocks and not page.get_drawings():
+                            continue
                         scan(
                             page.get_pixmap(matrix=pymupdf.Matrix(2, 2)).tobytes(),
                             label,
@@ -257,7 +356,9 @@ def parse(blob, name, kind):
                         )
                     else:
                         for k, img in enumerate(images, 1):
-                            rect = pymupdf.Rect(img["bbox"]) & page.rect
+                            rect = (
+                                pymupdf.Rect(img["bbox"]) * page.rotation_matrix
+                            ) & page.rect
                             if rect.width < 50 or rect.height < 32:
                                 continue
                             if (
@@ -275,10 +376,23 @@ def parse(blob, name, kind):
                             )
                 except Exception:
                     warnings.append(label + " 解析不完整，请核实原页")
+                finally:
+                    finish("page", label, start, w, number)
     elif ext in {".png", ".jpeg", ".jpg"}:
         scan(blob, name)
+        finish("image", name, 0, 0)
     else:
         raise ValueError("增强解析支持 DOCX、PDF 和图片")
     if not rows and not warnings:
         warnings.append("未取得有效正文")
-    return dict(name=name, kind=kind, rows=rows, warnings=warnings)
+    return dict(
+        id=doc_id,
+        revision=revision,
+        parser="本机增强",
+        units=units,
+        ignoredRows=ignored,
+        name=name,
+        kind=kind,
+        rows=rows,
+        warnings=warnings,
+    )
