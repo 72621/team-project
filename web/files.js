@@ -89,6 +89,7 @@ export function word(p, kind) {
   add(p.name, 1)
   add(
     {
+      proposal: '政企解决方案与需求应答',
       v2: '质检报告 V2',
       draft: '政企解决方案',
       audit: '投标文件质检报告',
@@ -99,7 +100,15 @@ export function word(p, kind) {
       (p.demo ? '模拟项目　' : '') +
       '初稿待审'
   )
-  if (kind === 'v2') {
+  if (kind === 'proposal') {
+    add(p.method)
+    for (const [i, r] of p.parts.entries()) {
+      add(i + 1 + '　' + r.title, 2)
+      if (r.context) add(r.context)
+      add(r.text)
+      if (r.author) add('最后修订　' + r.role + ' · ' + r.author + '　' + (r.note || ''))
+    }
+  } else if (kind === 'v2') {
     for (const table of p.tables) {
       add(table.name, 2)
       for (const row of table.rows.slice(1))

@@ -1,6 +1,18 @@
 <template>
   <div class="evidence-root">
     <div class="panel bar" style="margin-bottom: 12px">
+      <b>按核验结果</b>
+      <button
+        v-for="s in ['全部', ...new Set(items.map((x) => x.status))]"
+        :key="s"
+        :class="{ primary: s === status }"
+        @click="status = s"
+      >
+        {{ s }} · {{ s === '全部' ? items.length : items.filter((x) => x.status === s).length }}
+      </button>
+      <small>同一要求可能触发多个检查项。待核实与证据不足均需复核。</small>
+    </div>
+    <div class="panel bar" style="margin-bottom: 12px">
       <div
         v-for="c in categories"
         :key="c.key"
@@ -125,6 +137,7 @@
         <button v-if="!readonly" class="ghost" @click="setReview('确认问题')">确认问题</button>
         <button v-if="!readonly" class="ghost" @click="setReview('标记误报')">标记误报</button>
         <button v-if="!readonly" class="ghost" @click="setReview('加入整改')">加入整改</button>
+        <button v-if="!readonly" @click="emit('edit', current)">修订投标正文</button>
         <button v-if="!readonly" class="ghost" @click="setReview('撤销')">撤销</button>
       </div>
       <div class="grid-3">
@@ -153,7 +166,7 @@ const props = defineProps({
   library: { type: Array, default: () => [] },
   readonly: { type: Boolean, default: false },
 })
-const emit = defineEmits(['preview'])
+const emit = defineEmits(['preview', 'edit'])
 
 const categories = [
   { key: '废标项', label: '废标项' },
@@ -165,6 +178,7 @@ const categories = [
 ]
 
 const search = ref('')
+const status = ref('全部')
 const filterCat = ref('')
 const filterLevel = ref('')
 const currentKey = ref(null)
@@ -182,7 +196,7 @@ const filtered = computed(() => {
       item.evidence.map((e) => e.text).join(' ')
     ).toLowerCase()
     const matchQ = !q || haystack.includes(q)
-    return matchCat && matchLevel && matchQ
+    return (status === '全部' || status === item.status) && matchCat && matchLevel && matchQ
   })
 })
 

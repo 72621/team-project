@@ -1,9 +1,12 @@
 <script setup>
+import Studio from './proposal/Studio.vue'
+import { prepare, changeDocs, locked } from './proposal/flow.js'
+import { cloudProject, nextDemo } from './audit/phase3/demo.js'
 import Guide from './Guide.vue'
 import HelpCenter from './HelpCenter.vue'
 import { pages, steps } from './help.js'
 
-import { init } from './audit/run.js'
+import { init, documentOf } from './audit/run.js'
 import Workspace from './audit/Workspace.vue'
 import Dashboard from './audit/Dashboard.vue'
 import { pending } from './audit/metrics.js'
@@ -85,6 +88,7 @@ const tabs = [
   ['原版报告', ScanLine],
   ['原版复核', History],
   ['智能质检', ShieldCheck],
+  ['方案编制', Sparkles],
 ]
 const menu = ref()
 function openLegacy(i) {
@@ -292,7 +296,9 @@ function quick(fast = false) {
   form.value.name = (fast ? '快速质检 ' : '标书质检 ') + new Date().toLocaleString()
   submitProject()
 }
-function create() {
+const entryTab = ref(4)
+function create(n = 4) {
+  entryTab.value = n === 5 ? 5 : 4
   form.value = {
     name: '',
     industry: '教育',
@@ -308,8 +314,35 @@ function create() {
 function submitProject() {
   if (!form.value.name.trim()) return notify('请填写项目名称')
   db.value.projects.push(form.value)
-  open(form.value, 4)
+  open(form.value, entryTab.value)
   save()
+}
+function cloud() {
+  db.value.projects.push(cloudProject())
+  open(db.value.projects.at(-1), 4)
+  save()
+}
+function advanceDemo() {
+  try {
+    const x = p.value
+    const next = nextDemo(x)
+    next.audit2.dirty = true
+    Object.assign(x, { audit2: next.audit2, tender: next.tender, bid: next.bid })
+    save()
+  } catch (e) {
+    notify(e.message)
+  }
+}
+function syncLegacy() {
+  const x = p.value
+  if (!x.tender.trim() || !x.bid.trim()) return notify('请补齐招标要求和投标应答')
+  const a = prepare(x)
+  if (locked(a)) return notify('请先结束核验任务')
+  if (a.docs.length && !confirm('用原版正文替换本次质检的全部文件？将留存替换前的文本快照。'))
+    return
+  changeDocs(x, [documentOf('招标文件', x.tender), documentOf('投标文件', x.bid)], '导入原版正文前')
+  save()
+  switchTab(4)
 }
 async function demo() {
   await job('载入模拟标书', async () => {
@@ -346,6 +379,7 @@ function kbSave() {
   notify('知识已保存')
 }
 function remove(x, key) {
+  if (x.room) return notify('请先到方案编制页取回需要的版本并关闭协作室')
   if (!confirm('确认删除“' + (x.name || x.title) + '”？此操作不可撤销。')) return
   db.value[key] = db.value[key].filter((a) => a.id !== x.id)
   save(false)
@@ -518,14 +552,17 @@ function showIssue(project, issue) {
     <template v-if="page === 0">
       <section class="hero">
         <div class="kicker"><span></span>中国联通　/　政企 AI 黑客松</div>
-        <h1>政企 AI 投标质检平台</h1>
+        <h1>政企方案编制与投标质检</h1>
         <p>{{ pages.工作台[0] }}</p>
-        <div class="row">
-          <button data-guide="create" class="primary" @click="create"><Plus />新建质检项目</button
-          ><button @click="demo"><CirclePlay />体验示例</button
-          ><button @click="quick()"><Upload />快速上传标书</button
-          ><button @click="quick(true)">快速质检</button
-          ><button v-if="hasTemplates" @click="templateProject"><BookMarked />使用质检模板</button>
+        <div class="row" style="flex-wrap: wrap">
+          <button class="primary" @click="create(5)"><Sparkles />编制解决方案</button>
+          <button data-guide="create" @click="create(4)"><ShieldCheck />新建质检项目</button>
+          <button @click="quick(true)"><Upload />快速质检</button>
+        </div>
+        <div class="rail shortcuts">
+          <button @click="demo"><CirclePlay />体验示例</button>
+          <button @click="cloud"><Layers />云海三版整改演示</button>
+          <button v-if="hasTemplates" @click="templateProject"><BookMarked />使用质检模板</button>
         </div>
       </section>
       <Dashboard class="v2" :projects="list" :library="db.library || []" @open="open($event, 4)" />
@@ -558,14 +595,17 @@ function showIssue(project, issue) {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="x in projects" @click="open(x)" :key="x.id">
+                <tr
+                  v-for="x in projects"
+                  @click="open(x, x.brief && !x.audit2?.runs.length ? 5 : 4)"
+                  :key="x.id"
+                >
                   <td>
                     <div class="row">
                       <div class="icon mini" :class="colors[industries.indexOf(x.industry)]">
                         <component :is="icons[x.industry] || Network" />
                       </div>
-                      <b>{{ x.name }}</b
-                      ><small v-if="x.demo" class="tag">示例</small>
+                      <b>{{ x.name }}</b><small v-if="x.demo" class="tag">示例</small>
                     </div>
                   </td>
                   <td>
@@ -706,27 +746,14 @@ function showIssue(project, issue) {
         <small class="subtle">{{ saved }}</small>
       </div>
       <div class="steps card project-tabs">
-        <button
-          v-for="i in [4, 0, 1]"
-          :key="i"
-          :class="{ active: tab === i }"
-          @click="switchTab(i)"
-        >
+        <button v-for="i in [5, 4]" :key="i" :class="{ active: tab === i }" @click="switchTab(i)">
           <component :is="tabs[i][1]" />{{ tabs[i][0] }}
         </button>
-        <button
-          popovertarget="legacy-tools"
-          :class="{ active: tab === 2 || tab === 3 }"
-          @click="placeMenu"
-        >
-          {{ tab === 2 || tab === 3 ? tabs[tab][0] : '更多功能' }} <ChevronDown />
+        <button popovertarget="legacy-tools" :class="{ active: tab < 4 }" @click="placeMenu">
+          {{ tab < 4 ? tabs[tab][0] : '原版工具' }} <ChevronDown />
         </button>
         <div popover="auto" id="legacy-tools" ref="menu">
-          <button
-            v-for="i in [2, 3]"
-            :key="i"
-            @click="openLegacy(i)"
-          >
+          <button v-for="i in [0, 1, 2, 3]" :key="i" @click="openLegacy(i)">
             <component :is="tabs[i][1]" />{{ tabs[i][0] }}
           </button>
         </div>
@@ -734,9 +761,22 @@ function showIssue(project, issue) {
       <div class="page-intro help-only">
         {{ pages[current][0] }}<button @click="help.open()"><CircleHelp />使用说明</button>
       </div>
+      <Studio
+        v-if="tab === 5"
+        :key="p.id"
+        :project="p"
+        :db="db"
+        :semantic="semanticReady"
+        @changed="changed"
+        @save="save"
+        @notify="notify"
+        @audit="switchTab(4)"
+      />
       <Workspace
         v-if="tab === 4"
-        :key="p.id"
+        @advance="advanceDemo"
+        @compose="switchTab(5)"
+        :key="p.id + '-' + (p.audit2?.demo29?.version || 0)"
         :project="p"
         :db="db"
         :save="save"
@@ -797,12 +837,11 @@ function showIssue(project, issue) {
         </div>
         <div class="row bottom">
           <button @click="save()"><Save />保存</button
+          ><button @click="syncLegacy">同步至智能质检</button
           ><label v-if="semanticReady" class="row"
             ><input type="checkbox" v-model="ai" />语义增强（首次约 35 MB）</label
           ><button class="right" @click="generate"><Sparkles />生成方案</button
-          ><button class="primary" @click="run()">
-            <ScanLine />{{ last(p) ? '重新质检' : '开始质检' }}
-          </button>
+          ><button class="primary" @click="run()"><ScanLine />原版质检</button>
         </div>
       </template>
       <template v-if="tab === 1">
@@ -843,8 +882,9 @@ function showIssue(project, issue) {
           </div>
           <section class="card block mapping" v-for="(r, i) in p.draft.rows">
             <div>
-              <span class="pill" :class="r.kind === '实质条款' ? 'red' : 'blue'">{{ r.kind }}</span
-              >　<b>{{ i + 1 }}. {{ r.title }}</b>
+              <span class="pill" :class="r.kind === '实质条款' ? 'red' : 'blue'">{{
+                r.kind
+              }}</span>　<b>{{ i + 1 }}. {{ r.title }}</b>
               <p>{{ r.text }}</p>
               <details v-if="r.source">
                 <summary><BookOpen /> {{ r.source }}</summary>
@@ -924,8 +964,9 @@ function showIssue(project, issue) {
               :class="{ on: mode === i }"
               @click="mode = i"
             >
-              {{ s }}</button
-            ><small class="subtle right">定位到应答不代表达标，结果须人工复核</small>
+              {{ s }}</button><small class="subtle right"
+              >定位到应答不代表达标，结果须人工复核</small
+            >
           </div>
           <template v-if="mode === 0">
             <div class="audit">
@@ -1029,7 +1070,8 @@ function showIssue(project, issue) {
       </template>
     </template>
     <footer>
-      <LockKeyhole /> 项目仅保存在当前浏览器　·　中国联通 AI 黑客松参赛原型　·　初稿须人工审核
+      <LockKeyhole /> 项目保存在浏览器，协作稿与增强任务保存在服务端　·　中国联通 AI
+      黑客松参赛原型　·　初稿须人工审核
     </footer>
   </main>
   <div class="shade" v-if="modal" @click.self="modal = ''">
@@ -1052,9 +1094,9 @@ function showIssue(project, issue) {
           </select></label
         >
         <label
-          >客户需求与预算范围（选填）<textarea
+          >客户需求或拜访纪要（选填）<textarea
             v-model="form.context"
-            placeholder="客户规模、需求、指定产品等"
+            placeholder="每行一项，预算和规模可在方案编制页单独填写"
             rows="3"
           ></textarea></label
         ><button class="primary" @click="submitProject">创建项目</button></template
@@ -1111,12 +1153,12 @@ function showIssue(project, issue) {
         ><h3>方案起草</h3>
         <p>
           使用知识库摘录和模板起草。可选 BGE 中文语义检索，首次约下载 35
-          MB，在浏览器中运行。千问长文生成仅限离线版。
+          MB，在浏览器中运行。启用配套后端后，可在总体架构章节使用本机模型辅助起草。
         </p>
         <h3>数据与分享</h3>
         <p>
           这是中国联通 AI
-          黑客松参赛演示。资料仅保存在本浏览器，清除网站数据会删除项目。分享链接只打开体验版，请勿输入敏感资料。
+          黑客松参赛演示。项目保存在本浏览器。分享链接只打开体验版。协作室保存主动分享的文稿与修订，增强后端保存任务材料。请使用模拟资料。
         </p>
         <button @click="share">复制分享链接</button></template
       >

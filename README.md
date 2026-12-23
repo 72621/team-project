@@ -4,6 +4,10 @@
 
 [第 29 题第二阶段 · 本机 AI 质检与验证](docs/v3/README.md) · [在线体验](https://biaozhitong-demo.attentivecoast65.chatgpt.site/) · [团队协作指南](CONTRIBUTING.md) · [提交合并请求](https://github.com/72621/team-project/compare) · [自动检查](https://github.com/72621/team-project/actions)
 
+## 编制与联合审稿
+
+使用 [编制、多人协作与整改演示指南](docs/workshop.md) 启动新版网页工作台。在本机运行 `.\start-phase2.ps1 -Setup`，通过项目中的「方案编制」与「智能质检」进入两条流程。协作仅共享主动选定的文稿，局域网访客需显式设置 `-TeamAddress`，请限用模拟材料。
+
 ## 先选开发版本
 
 | 目录 | 用途 | 主要文件 |
