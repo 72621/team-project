@@ -1,0 +1,139 @@
+.v2 {
+  --red: #155dc9;
+  --muted: #65748b;
+  color: #193052;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.v2 .panel {
+  background: white;
+  border: 1px solid #dfe7f3;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 12px 0;
+  overflow: auto;
+}
+.v2 .bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.v2 .bar + .bar,
+.v2 .bar + table {
+  margin-top: 12px;
+}
+.v2 .stepper {
+  justify-content: space-between;
+  padding: 10px;
+}
+.v2 .stepper button {
+  border: none;
+  flex: 1;
+}
+.v2 fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.v2 .muted,
+.v2 .notice {
+  color: #63728b;
+  font-size: 13px;
+}
+.v2 .notice {
+  justify-content: space-between;
+}
+.v2 .badge {
+  display: inline-block;
+  font-size: 12px;
+  background: #eef4ff;
+  color: #1754b0;
+  border-radius: 5px;
+  padding: 3px 8px;
+}
+.v2 .符合要求 {
+  background: #e5f7eb;
+  color: #087243;
+}
+.v2 .不符合要求,
+.v2 .高 {
+  background: #ffe8eb;
+  color: #bc1935;
+}
+.v2 .证据不足 {
+  background: #fff1d3;
+  color: #9b5505;
+}
+.v2 .检查失败 {
+  background: #424b59;
+  color: #fff;
+}
+.v2 .不适用 {
+  background: #eee;
+  color: #666;
+}
+.v2 .bar input,
+.v2 .bar select {
+  width: auto;
+  max-width: 100%;
+}
+.v2 textarea {
+  width: 100%;
+}
+.v2 table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 0;
+}
+.v2 td,
+.v2 th {
+  white-space: normal;
+  height: auto;
+  padding: 10px;
+  text-align: left;
+}
+.v2 .scroll {
+  max-height: 55vh;
+  overflow: auto;
+}
+.v2 dialog {
+  width: min(760px, 90vw);
+  border: none;
+  border-radius: 12px;
+  padding: 24px;
+  color: inherit;
+}
+.v2 dialog::backdrop {
+  background: #10203e66;
+}
+.v2 .hit {
+  background: #fff0ae;
+  padding: 8px;
+}
+.v2 summary {
+  padding: 8px 0;
+}
+body .v2 button.primary,
+body .hero button.primary {
+  background: #175fd0;
+  color: white;
+  box-shadow: none;
+}
+body .v2 button:hover:not(:disabled) {
+  border-color: #6095ee;
+}
+body .steps button.active {
+  color: #195dcc;
+  border-color: #195dcc;
+}
+@media (max-width: 900px) {
+  .v2 .tri-column {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .v2 .col {
+    max-height: 320px;
+  }
+}

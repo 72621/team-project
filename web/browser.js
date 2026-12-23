@@ -280,31 +280,11 @@ async function initial() {
   return { kb, projects, rev: 0 }
 }
 const key = 'bzt:share:v1'
-let lastRead = ''
+
 export async function api(path, body) {
   if (path === 'state') {
-    if (!body) {
-      try {
-        lastRead = localStorage.getItem(key) || ''
-      } catch {}
-      return lastRead ? JSON.parse(lastRead) : initial()
-    }
-    const rev = body.rev + 1
-    let old
-    try {
-      old = localStorage.getItem(key) || ''
-    } catch {
-      throw Error('浏览器已禁用本地存储，关闭页面后改动会丢失。')
-    }
-    if (old !== lastRead) throw Error('其他标签页已更新，请先导出需要保留的内容再刷新。')
-    const next = JSON.stringify({ ...body, rev })
-    try {
-      localStorage.setItem(key, next)
-    } catch {
-      throw Error('浏览器存储空间不足，请先导出材料并精简历史项目。')
-    }
-    lastRead = next
-    return { rev }
+    const { state } = await import('./audit/store.js')
+    return state(body, key, initial)
   }
   if (path === 'example') return example()
   if (path === 'audit') return audit(body)
