@@ -6,5 +6,6 @@ const semanticReady = ['bge.onnx', 'vocab.json'].every((name) =>
 )
 export default defineConfig({
   plugins: [vue()],
+  server: { proxy: { '/ai': { target: 'http://127.0.0.1:8765', changeOrigin: false } } },
   define: { __SEMANTIC_READY__: JSON.stringify(semanticReady) },
 })

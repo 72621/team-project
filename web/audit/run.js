@@ -1,3 +1,4 @@
+import { addAI } from './ai.js'
 import { matrix } from './coverage.js'
 import { pending } from './metrics.js'
 import { api } from '../browser.js'
@@ -168,6 +169,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     items = clone(task.items)
   } else items = await basic(tender, bid)
   if (scorer) scores = await scorer.score(tender, bid)
+  addAI(state, items, scores)
   if (gaps.length) {
     for (const i of items)
       if (i.status === '符合要求') {
@@ -209,7 +211,10 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     files,
     coverage: matrix(tender, rules, config, items),
     diff,
-    rules,
+    rules: [...rules, ...items.filter((i) => i.ai).map((i) => i.rule)],
+    ai: items.some((i) => i.ai)
+      ? { mode: state.ai.job.mode, stats: state.ai.job.stats, history: state.ai.history }
+      : null,
     config,
     date: Date.now(),
     duration: +duration.toFixed(3),

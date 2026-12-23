@@ -1,0 +1,161 @@
+export async function api(path, data) {
+  const response = await fetch(
+    '/ai/' + path,
+    data === undefined
+      ? {}
+      : data instanceof FormData
+        ? { method: 'POST', headers: { 'X-BZT': 'workspace' }, body: data }
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-BZT': 'workspace' },
+            body: JSON.stringify(data),
+          }
+  )
+  if (!response.headers.get('content-type')?.includes('application/json'))
+    throw Error('增强服务未连接。请使用本机 AI 服务启动工作台，基础质检可继续使用。')
+  const body = await response.json()
+  if (!response.ok)
+    throw Error(typeof body.detail === 'string' ? body.detail : '请求无效，请核对条款及评分公式')
+  return body
+}
+export function initialAI() {
+  return {
+    config: {
+      mode: 'rules',
+      model: '',
+      concurrency: 1,
+      retries: 1,
+      vectors: true,
+      timeout: 90,
+      inputPrice: 0,
+      outputPrice: 0,
+    },
+    drafts: [],
+    results: [],
+    history: [],
+    job: null,
+  }
+}
+export function blocks(docs) {
+  const tender = [],
+    bid = []
+  for (const doc of docs) {
+    const target = doc.kind === '招标文件' ? tender : bid
+    for (const row of doc.rows) {
+      const parts = row.text.match(/[\s\S]{1,900}/gu) || []
+      for (const [j, text] of parts.entries()) {
+        target.push({
+          ...row,
+          text,
+          loc: row.loc + (parts.length > 1 ? ' · 片段 ' + (j + 1) : ''),
+          id: (target === tender ? 'T' : 'B') + (target.length + 1),
+        })
+      }
+    }
+  }
+  return { tender, bid }
+}
+export const signature = (docs) => JSON.stringify(docs.map((d) => [d.id, d.kind]))
+export function invalidate(ai, oldDocs, docs) {
+  if (!ai) return
+  const tender = (ds) => signature(ds.filter((d) => d.kind === '招标文件'))
+  if (tender(oldDocs) !== tender(docs)) ai.drafts = []
+  ai.needsReview = !!ai.drafts.length && !!ai.results.length
+  ai.results = []
+  ai.job = null
+}
+export function review(item, status, reason, ids) {
+  if (!reason.trim()) throw Error('请填写人工复核依据')
+  if (!ids.length && ['符合要求', '不符合要求'].includes(status))
+    throw Error('请引用至少一项投标证据')
+  if (ids.some((id) => !item.candidates.includes(id))) throw Error('引用超出候选范围')
+  return { status, reason: reason.trim(), evidenceIds: [...ids], time: Date.now() }
+}
+// An AI finding is supplemental. It cannot change an existing rule's verdict.
+export function addAI(state, items, scores) {
+  const ai = state.ai
+  if (
+    !ai?.results.length ||
+    ai.job?.signature !== signature(state.docs) ||
+    ai.job?.state !== 'done' ||
+    state.config.mode !== '全量'
+  )
+    return
+  const { tender, bid } = blocks(state.docs)
+  const sources = new Map([...tender, ...bid].map((b) => [b.id, b]))
+  for (const x of ai.results) {
+    const draft = ai.drafts.find((d) => d.id === x.inputId)
+    if (!draft?.confirmed) continue
+    const source = sources.get(draft.sourceId)
+    if (!source?.text.includes(draft.quote)) continue
+    const manual = x.review
+    const verdict = manual || x.decision
+    const evidence = verdict.evidenceIds
+      .filter((id) => x.candidates.includes(id) && id.startsWith('B'))
+      .map((id) => sources.get(id))
+      .filter(Boolean)
+    let status = verdict.status
+    if (!manual && status === '符合要求') status = '待人工确认'
+    if (!evidence.length && status !== '待人工确认') status = '证据不足'
+    const rule = {
+      id: 'ai/' + draft.id,
+      origin: '自定义',
+      name: draft.name,
+      category: draft.formula.kind === '不计分' ? '技术' : '评分',
+      priority: draft.veto ? '必查' : '重点',
+      enabled: true,
+      scope: '全部',
+      fields: draft.conditions.join(','),
+      standard: draft.quote,
+      reference: source.file + ' ' + source.loc,
+      note: 'AI 辅助核验',
+      source,
+    }
+    items.push({
+      key: JSON.stringify([
+        'AI',
+        draft.quote,
+        draft.conditions,
+        draft.logic,
+        draft.proof,
+        draft.exception,
+        draft.formula,
+        source.chapter,
+        draft.id,
+      ]),
+      title: 'AI · ' + draft.name,
+      rule,
+      category: draft.veto ? '废标项' : rule.category === '评分' ? '最高分档' : '负偏离',
+      status,
+      level: status === '符合要求' ? '低' : draft.veto ? '高' : '中',
+      reason: verdict.reason,
+      advice: x.decision.advice || '请核对原文',
+      impact: manual ? '人工已复核' : 'AI 建议，需人工核实',
+      evidence: [source, ...evidence],
+      review: manual ? '人工复核' : '',
+      ai: { draft, decision: x.decision, review: manual, history: x.history },
+    })
+    if (x.score && !/报价|基准价|价格分/.test(draft.quote)) {
+      const same = scores.find((s) => s.source.file === source.file && s.source.loc === source.loc)
+      const candidate = {
+        ...x.score,
+        name: draft.name,
+        source,
+        evidence,
+        reason: 'AI 评分建议 · ' + verdict.reason,
+        advice: x.decision.advice,
+        range: x.score.range || '',
+      }
+      if (
+        !manual ||
+        manual.status !== x.decision.status ||
+        JSON.stringify(manual.evidenceIds) !== JSON.stringify(x.decision.evidenceIds) ||
+        !evidence.length
+      )
+        candidate.value = null
+      if (!same) scores.push(candidate)
+      else if (same.value == null && same.max === candidate.max && candidate.value != null)
+        Object.assign(same, candidate)
+    }
+  }
+}
