@@ -1,4 +1,5 @@
 <script setup>
+import Hint from '../Hint.vue'
 import Compare from './Compare.vue'
 import { clean } from './clean.js'
 import DraftScope from './DraftScope.vue'
@@ -36,15 +37,7 @@ const a = p.audit2
 a.ai ??= initialAI()
 const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
-const steps = [
-  '文件上传',
-  '招标要求解读',
-  '质检范围设置',
-  '智能质检',
-  '模拟评标',
-  '质检报告',
-  '整改复核',
-]
+import { steps } from '../help.js'
 const index = ref(a.selected ?? a.runs.length - 1),
   run = computed(() => a.runs[index.value]),
   past = computed(() => index.value !== a.runs.length - 1)
@@ -348,6 +341,7 @@ function select(i) {
     <div class="panel bar stepper">
       <button
         v-for="(name, i) in steps"
+        :data-guide="i === 5 ? 'report' : null"
         :disabled="
           running ||
           !!inputPanel?.busy ||
@@ -364,7 +358,7 @@ function select(i) {
     <div class="bar notice">
       <span
         >{{ p.demo ? '示例项目' : '本地项目' }} ·
-        {{ engine ? 'V2 规则引擎' : '原版六类检查 · V2 引擎待接入，暂不执行重点配置' }} ·
+        {{ engine ? '规则引擎' : '原版六类检查 · V2 引擎待接入，暂不执行重点配置' }} ·
         {{ scorer ? '原文评分' : '模拟评分待接入' }}</span
       ><span v-if="a.dirty && run">配置已更改，当前展示上次报告</span>
     </div>
@@ -451,7 +445,7 @@ function select(i) {
           <p v-else>当前无可选 AI 检查项。</p></template
         >
       </section>
-      <div v-if="a.step <= 2" class="bar panel">
+      <div v-if="a.step <= 2" data-guide="run" class="bar panel">
         <button v-if="a.step > 0" @click="step(a.step - 1)">上一步</button>
         <template v-if="a.step === 0 && p.quickAudit"
           ><button class="primary" :disabled="!ready || locked" @click="start(true)">
@@ -477,6 +471,7 @@ function select(i) {
             {{ a.task ? '确认范围并继续质检' : '确认范围并开始质检' }}
           </button></template
         >
+        <Hint :term="a.step === 0 && p.quickAudit ? '一键全量质检' : a.step < 2 ? '下一步' : '确认范围并开始质检'" />
         <span role="status">{{ progress }}</span>
       </div>
     </fieldset>

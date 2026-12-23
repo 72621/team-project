@@ -11,6 +11,14 @@
       <button class="primary" @click="$emit('export')">导出评分表</button>
     </div>
 
+    <Opportunities
+      v-if="run?.scores?.length"
+      :key="run.date"
+      :run="run"
+      :readonly="readonly"
+      :stale="stale"
+      @preview="$emit('preview', $event)"
+    />
     <!-- 空态 -->
     <div v-if="!run || !run.scores || run.scores.length === 0" class="panel empty-state">
       <p class="muted">暂无评分数据</p>
@@ -31,7 +39,7 @@
             <th class="col-auto">自动估分</th>
             <th class="col-range">原始区间</th>
             <th class="col-manual">人工调整</th>
-            <th class="col-improve">可提升分</th>
+            <th class="col-improve">理论差值</th>
             <th class="col-reason">原因与建议</th>
             <th class="col-evidence">证据</th>
           </tr>
@@ -79,10 +87,21 @@
                   :class="{ 'input-invalid': isManualInvalid(idx, score.max) }"
                   :placeholder="score.manual !== undefined ? String(score.manual) : '未调整'"
                 />
+                <input
+                  v-if="!readonly"
+                  v-model.trim="reasons[idx]"
+                  class="manual-input"
+                  placeholder="调整原因"
+                  aria-label="调整原因"
+                /><small v-if="score.manual != null">{{
+                  score.manualReason || '未记录原因'
+                }}</small>
                 <div v-if="!readonly" class="manual-actions">
                   <button
                     class="mini-btn"
-                    :disabled="manualInputs[idx] === '' || isManualInvalid(idx, score.max)"
+                    :disabled="
+                      !reasons[idx] || manualInputs[idx] === '' || isManualInvalid(idx, score.max)
+                    "
                     @click="confirmManual(idx, score)"
                   >
                     确认
@@ -126,7 +145,7 @@
               >
                 {{ ev.file }} {{ ev.loc }}
               </button>
-              <span v-if="!score.evidence.length" class="muted">无证据</span>
+              <span v-if="!score.evidence?.length" class="muted">无证据</span>
             </td>
           </tr>
         </tbody>
@@ -148,16 +167,20 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { actual, total, rate, pending } from './metrics.js'
+import Opportunities from './phase3/Opportunities.vue'
+import { allocate, difference as improveAmount } from './phase3/opportunities.js'
+import { total, pending } from './metrics.js'
 
 const props = defineProps({
   run: { type: Object, required: true },
+  stale: Boolean,
   readonly: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['preview', 'export'])
 
 const manualInputs = ref({})
+const reasons = ref({})
 
 // 初始化/更新输入框占位（当 run 变化时）
 watch(
@@ -170,6 +193,7 @@ watch(
       })
     }
     manualInputs.value = obj
+    reasons.value = Object.fromEntries((scores || []).map((s, i) => [i, s.manualReason || '']))
   },
   { immediate: true, deep: false }
 )
@@ -205,7 +229,7 @@ const missingConditions = computed(() => {
   if (!props.run || !props.run.scores) return list
   props.run.scores.forEach((score) => {
     if (score.max === null || score.max === undefined) {
-      list.push(`${score.name}：满分缺失，无法计算可提升分与人工调整`)
+      list.push(`${score.name}：满分缺失，无法计算理论差值与人工调整`)
     }
     if (score.range && score.range.includes('无法计算')) {
       list.push(`${score.name}：${score.range}`)
@@ -230,7 +254,10 @@ function confirmManual(idx, score) {
   if (val === '' || val === undefined || val === null) return
   if (typeof val !== 'number' || isNaN(val)) return
   if (score.max !== null && score.max !== undefined && (val < 0 || val > score.max)) return
+  if (!reasons.value[idx]) return
+  score.manualReason = reasons.value[idx]
   score.manual = val
+  refresh()
   // 重新初始化输入框保持显示
   manualInputs.value[idx] = val
 }
@@ -240,18 +267,17 @@ function clearManual(idx) {
   if (props.readonly) return
   const score = props.run.scores[idx]
   if (score) {
+    delete score.manualReason
+    reasons.value[idx] = ''
     delete score.manual
+    refresh()
     manualInputs.value[idx] = ''
   }
 }
 
-// 可提升分 = 满分 - 实际有效分（人工优先）
-function improveAmount(score) {
-  if (score.max === null || score.max === undefined) return null
-  const effective = actual(score)
-  if (effective === null || effective === undefined) return null
-  const improve = score.max - effective
-  return improve >= 0 ? improve : 0
+function refresh() {
+  const phase = props.run.phase3
+  if (phase?.opportunities) phase.opportunities = allocate(props.run.scores, phase.opportunities)
 }
 </script>
 
@@ -304,6 +330,8 @@ function improveAmount(score) {
 }
 
 .panel {
+  overflow-x: auto;
+  min-width: 0;
   background: #ffffff;
   border-radius: 12px;
   padding: 18px 20px;
@@ -333,6 +361,8 @@ function improveAmount(score) {
 }
 
 .score-table {
+  white-space: normal;
+  overflow-wrap: anywhere;
   width: 100%;
   border-collapse: collapse;
   font-size: 14px;
@@ -356,6 +386,7 @@ function improveAmount(score) {
 }
 
 .col-name {
+  width: 24%;
   min-width: 140px;
 }
 

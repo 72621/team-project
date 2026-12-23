@@ -1,4 +1,5 @@
 <script setup>
+import Hint from '../Hint.vue'
 import { ref, nextTick } from 'vue'
 import { FileText, Files, UploadCloud, Plus, ClipboardPaste, FileCheck2 } from 'lucide-vue-next'
 import { kinds, accept, decode, replaceDocs, previewPdf } from './input.js'
@@ -127,14 +128,16 @@ function selectRow(r) {
   <section class="intake">
     <div class="formats">
       <p v-if="disabled">请先在 AI 核验中完成或取消当前任务，再替换资料。</p>
-      <label class="row"
-        ><input
-          type="checkbox"
-          v-model="enhanced"
-          :disabled="!!busy || disabled"
-          style="position: static; opacity: 1; width: auto; height: auto"
-        />本机增强解析 · 表格结构、图片及扫描 OCR</label
-      >
+      <div class="ocr-help">
+        <label class="row"
+          ><input
+            type="checkbox"
+            v-model="enhanced"
+            :disabled="!!busy || disabled"
+            style="position: static; opacity: 1; width: auto; height: auto"
+          />本机增强解析 · 表格与扫描件 OCR</label
+        ><Hint term="本机增强解析" />
+      </div>
     </div>
     <section v-for="pane in panes" :key="pane.title" :aria-label="pane.title" class="pane">
       <div class="pane-title">
@@ -151,9 +154,9 @@ function selectRow(r) {
         @dragover.prevent
         @drop.prevent="upload($event.dataTransfer.files, category)"
       >
-        <h3 v-if="i === 1">分册及证明材料 <small>按需上传</small></h3>
+        <h3 v-if="i === 1">分册及证明材料 <small>按需上传</small><Hint term="分册及证明材料" /></h3>
         <div class="actions">
-          <label v-if="!i" class="dropzone">
+          <label v-if="!i" class="dropzone" :data-guide="category === kinds[0] ? 'tender' : 'bid'">
             <UploadCloud />
             <strong>{{ category === kinds[0] ? '上传招标文件' : '上传完整投标书' }}</strong>
             <span>拖入或点击批量选择</span>
@@ -167,7 +170,8 @@ function selectRow(r) {
             />
           </label>
           <template v-else>
-            <b>{{ category }}</b><small class="desc">{{ descriptions[category] }}</small>
+            <b>{{ category }}<Hint :term="category" /></b
+            ><small class="desc">{{ descriptions[category] }}</small>
             <label class="replace row"
               ><Plus />上传<input
                 type="file"
@@ -254,7 +258,8 @@ function selectRow(r) {
       ><dialog ref="viewer">
         <template v-if="current">
           <header>
-            <b>{{ current.name }}</b><button @click="viewer.close()">关闭</button>
+            <b>{{ current.name }}</b
+            ><button @click="viewer.close()">关闭</button>
           </header>
           <template v-if="/\.pdf$/i.test(current.name) && sources.has(current.id)">
             <form @submit.prevent="show(current, page)">
@@ -278,6 +283,17 @@ function selectRow(r) {
   </section>
 </template>
 <style scoped>
+.ocr-help {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+  font-size: 14px;
+}
+.ocr-help label {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
 .intake,
 article,
 .dropzone {

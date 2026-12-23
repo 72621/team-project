@@ -1,4 +1,8 @@
 <script setup>
+import Guide from './Guide.vue'
+import HelpCenter from './HelpCenter.vue'
+import { pages, steps } from './help.js'
+
 import { init } from './audit/run.js'
 import Workspace from './audit/Workspace.vue'
 import Dashboard from './audit/Dashboard.vue'
@@ -80,8 +84,32 @@ const tabs = [
   ['辅助方案', Sparkles],
   ['原版报告', ScanLine],
   ['原版复核', History],
-  ['智能质检 V2', ShieldCheck],
+  ['智能质检', ShieldCheck],
 ]
+const menu = ref()
+function openLegacy(i) {
+  menu.value.hidePopover()
+  switchTab(i)
+}
+function placeMenu(e) {
+  const r = e.currentTarget.getBoundingClientRect()
+  menu.value.style.left = Math.max(8, Math.min(innerWidth - 170, r.left)) + 'px'
+  menu.value.style.top = r.bottom + 4 + 'px'
+}
+const help = ref(),
+  guide = ref()
+const current = computed(() =>
+  !p.value
+    ? nav[page.value][0]
+    : tab.value === 4
+      ? (steps[p.value.audit2?.step ?? 0] ?? '智能质检')
+      : tabs[tab.value][0]
+)
+async function guideDemo() {
+  await demo()
+  if (p.value?.demo && p.value.audit2) p.value.audit2.step = 0
+  await nextTick()
+}
 const icons = {
   教育: GraduationCap,
   医疗: Hospital,
@@ -474,19 +502,26 @@ function showIssue(project, issue) {
         <button class="share" @click="share"><Share2 />分享</button
         ><button class="plain online" @click="modal = '网页体验版'"><i></i>网页体验版</button
         ><span class="separator"></span
-        ><button class="plain" title="使用帮助" @click="modal = '使用帮助'"><CircleHelp /></button>
+        ><button class="plain" aria-label="帮助中心" title="帮助中心" @click="help.open()">
+          <CircleHelp />
+        </button>
         <div class="avatar">联</div>
       </div>
     </div>
   </header>
+  <HelpCenter ref="help" :current="current" @tour="guide.show(p ? 1 : 0)" />
   <main class="wrap">
+    <Guide ref="guide" :home="page === 0" :load-demo="guideDemo" />
+    <div v-if="page !== 0 && !p" class="page-intro help-only">
+      {{ pages[current][0] }}<button @click="help.open()"><CircleHelp />使用说明</button>
+    </div>
     <template v-if="page === 0">
       <section class="hero">
         <div class="kicker"><span></span>中国联通　/　政企 AI 黑客松</div>
         <h1>政企 AI 投标质检平台</h1>
-        <p>定稿、送审与上传前，逐项核对投标依据和整改进度。</p>
+        <p>{{ pages.工作台[0] }}</p>
         <div class="row">
-          <button class="primary" @click="create"><Plus />新建质检项目</button
+          <button data-guide="create" class="primary" @click="create"><Plus />新建质检项目</button
           ><button @click="demo"><CirclePlay />体验示例</button
           ><button @click="quick()"><Upload />快速上传标书</button
           ><button @click="quick(true)">快速质检</button
@@ -529,7 +564,8 @@ function showIssue(project, issue) {
                       <div class="icon mini" :class="colors[industries.indexOf(x.industry)]">
                         <component :is="icons[x.industry] || Network" />
                       </div>
-                      <b>{{ x.name }}</b><small v-if="x.demo" class="tag">示例</small>
+                      <b>{{ x.name }}</b
+                      ><small v-if="x.demo" class="tag">示例</small>
                     </div>
                   </td>
                   <td>
@@ -605,7 +641,7 @@ function showIssue(project, issue) {
     </template>
     <section v-if="page === 3" class="v2">
       <div class="panel">
-        <h2>V2 质检记录</h2>
+        <h2>智能质检记录</h2>
         <div v-for="x in list.filter((x) => x.audit2?.runs.length)" class="bar">
           <b>{{ x.name }}{{ x.demo ? ' · 示例' : '' }}</b>
           <button
@@ -626,7 +662,7 @@ function showIssue(project, issue) {
     </section>
     <section v-if="page === 3" class="card tableCard">
       <div class="heading">
-        <h2>质检记录</h2>
+        <h2>原版质检记录</h2>
         <label class="search"><Search /><input placeholder="搜索项目" v-model="query" /></label>
       </div>
       <div class="scroll">
@@ -669,15 +705,34 @@ function showIssue(project, issue) {
         </div>
         <small class="subtle">{{ saved }}</small>
       </div>
-      <div class="steps card">
+      <div class="steps card project-tabs">
         <button
-          v-for="([t, ic], i) in tabs"
-          :style="{ order: i === 4 ? -1 : i === 1 ? 5 : 0 }"
+          v-for="i in [4, 0, 1]"
+          :key="i"
           :class="{ active: tab === i }"
           @click="switchTab(i)"
         >
-          <component :is="ic" />{{ t }}
+          <component :is="tabs[i][1]" />{{ tabs[i][0] }}
         </button>
+        <button
+          popovertarget="legacy-tools"
+          :class="{ active: tab === 2 || tab === 3 }"
+          @click="placeMenu"
+        >
+          {{ tab === 2 || tab === 3 ? tabs[tab][0] : '更多功能' }} <ChevronDown />
+        </button>
+        <div popover="auto" id="legacy-tools" ref="menu">
+          <button
+            v-for="i in [2, 3]"
+            :key="i"
+            @click="openLegacy(i)"
+          >
+            <component :is="tabs[i][1]" />{{ tabs[i][0] }}
+          </button>
+        </div>
+      </div>
+      <div class="page-intro help-only">
+        {{ pages[current][0] }}<button @click="help.open()"><CircleHelp />使用说明</button>
       </div>
       <Workspace
         v-if="tab === 4"
@@ -788,9 +843,8 @@ function showIssue(project, issue) {
           </div>
           <section class="card block mapping" v-for="(r, i) in p.draft.rows">
             <div>
-              <span class="pill" :class="r.kind === '实质条款' ? 'red' : 'blue'">{{
-                r.kind
-              }}</span>　<b>{{ i + 1 }}. {{ r.title }}</b>
+              <span class="pill" :class="r.kind === '实质条款' ? 'red' : 'blue'">{{ r.kind }}</span
+              >　<b>{{ i + 1 }}. {{ r.title }}</b>
               <p>{{ r.text }}</p>
               <details v-if="r.source">
                 <summary><BookOpen /> {{ r.source }}</summary>
@@ -870,9 +924,8 @@ function showIssue(project, issue) {
               :class="{ on: mode === i }"
               @click="mode = i"
             >
-              {{ s }}</button><small class="subtle right"
-              >定位到应答不代表达标，结果须人工复核</small
-            >
+              {{ s }}</button
+            ><small class="subtle right">定位到应答不代表达标，结果须人工复核</small>
           </div>
           <template v-if="mode === 0">
             <div class="audit">
@@ -1054,22 +1107,6 @@ function showIssue(project, issue) {
         </div>
         <p v-if="!risks.length">暂无风险</p></template
       >
-      <template v-if="modal === '使用帮助'"
-        ><h3>01　体验示例</h3>
-        <p>
-          打开智慧校园项目。点击生成方案，核对每条引用。已有模拟投标稿，可回到项目资料直接质检。
-        </p>
-        <h3>02　整改并复核</h3>
-        <p>
-          选择故障响应，核实依据后将 2 小时改为 30 分钟。保存并复核，查看漏项、跨册冲突与版本变化。
-        </p>
-        <h3>03　使用自己的资料</h3>
-        <p>
-          先在企业知识库添加授权资料。新建项目，导入可复制文字的 PDF、DOCX
-          或纯文本。请人工核对分行，单次最多 500 条要求、1500 条应答。
-        </p>
-        <p>仅作比赛演示。签章、复杂评分条件、报价与承诺仍需人工审核。</p></template
-      >
       <template v-if="modal === '网页体验版'"
         ><h3>方案起草</h3>
         <p>
@@ -1097,3 +1134,61 @@ function showIssue(project, issue) {
   </div>
   <div class="toast" v-if="toast">{{ toast }}</div>
 </template>
+
+<style>
+.page-intro {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: #4b6280;
+  margin: 0 2px 12px;
+  line-height: 1.7;
+}
+.page-intro button {
+  min-height: 28px;
+  font-size: 13px;
+  border: none;
+  color: #155dc9;
+  background: transparent;
+  padding: 0 4px;
+}
+.page-intro button svg {
+  width: 15px;
+}
+#legacy-tools {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid #dfe8f5;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px #142f551f;
+  padding: 6px;
+  background: white;
+  color: #173354;
+}
+#legacy-tools button {
+  display: flex;
+  width: 144px;
+  height: 40px;
+  font-size: 14px;
+  padding: 0 14px;
+  border-radius: 6px;
+  justify-content: flex-start;
+}
+#legacy-tools button:hover {
+  background: #eef5ff;
+  color: #155dc9;
+}
+@media (max-width: 600px) {
+  body .project-tabs.steps {
+    gap: 8px;
+    padding: 0 10px;
+    flex-wrap: wrap;
+  }
+  body .project-tabs.steps button {
+    font-size: 12px;
+  }
+}
+</style>
