@@ -190,7 +190,7 @@ function select(i) {
     <div class="panel bar stepper">
       <button
         v-for="(name, i) in steps"
-        :disabled="running"
+        :disabled="running || !!inputPanel?.busy"
         :class="{ primary: a.step === i }"
         @click="step(i)"
       >
@@ -205,7 +205,7 @@ function select(i) {
       ><span v-if="a.dirty && run">配置已更改，当前展示上次报告</span>
     </div>
     <div v-if="error" role="alert" class="panel danger">{{ error }}</div>
-    <fieldset :disabled="running">
+    <fieldset :disabled="running || !!inputPanel?.busy">
       <div v-if="a.step === 0 && revising" class="panel">
         选中原投标文件并替换，保存后将自动复核。<button @click="revising = false">
           改为手动复核
@@ -248,10 +248,10 @@ function select(i) {
       </template>
       <div v-if="a.step <= 3" class="bar panel">
         <button v-if="a.step > 0" @click="step(a.step - 1)">上一步</button>
-        <button v-if="a.step < 2" @click="step(a.step + 1)">
+        <button v-if="a.step < 2" :disabled="!!inputPanel?.busy" @click="step(a.step + 1)">
           下一步 · {{ steps[a.step + 1] }}
         </button>
-        <button class="primary" @click="start">
+        <button class="primary" :disabled="!!inputPanel?.busy" @click="start">
           {{ a.task ? '继续检查' : run ? '重新质检并复核' : engine ? '开始质检' : '运行原版质检' }}
         </button>
         <span>{{ progress }}</span>
