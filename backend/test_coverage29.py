@@ -56,3 +56,20 @@ class Coverage(unittest.TestCase):
         self.assertEqual(
             [u["status"] for u in result["units"]], ["ok", "blank", "blank", "ok"]
         )
+
+    def test_header_only_and_truncated_date(self):
+        with pymupdf.open() as pdf:
+            page = pdf.new_page(width=300, height=400)
+            page.insert_text((25, 23), "Repeated header")
+            result = parse(pdf.tobytes(), "header.pdf", "招标文件")
+            self.assertEqual(result["units"][0]["status"], "partial")
+            self.assertIn("页眉", result["warnings"][0])
+        img = BytesIO()
+        Image.new("RGB", (120, 80), "white").save(img, format="PNG")
+        box = [[10, 20], [50, 20], [50, 40], [10, 40]]
+        with patch(
+            "backend.documents.ocr", return_value=(0.9, 0, [(box, "有效期至2", 0.9)])
+        ):
+            result = parse(img.getvalue(), "scan.png", "资格文件")
+            self.assertEqual(result["units"][0]["status"], "partial")
+            self.assertIn("日期疑似截断", result["warnings"][0])

@@ -6,8 +6,8 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from threading import Lock
-from zipfile import ZipFile
 from uuid import uuid4
+from zipfile import ZipFile
 
 import numpy as np
 import pymupdf
@@ -49,12 +49,12 @@ def normalized(rect, bounds):
     if rect.is_empty:
         return []
     return [
-        dict(
-            x=(rect.x0 - bounds.x0) / bounds.width,
-            y=(rect.y0 - bounds.y0) / bounds.height,
-            w=rect.width / bounds.width,
-            h=rect.height / bounds.height,
-        )
+        {
+            "x": (rect.x0 - bounds.x0) / bounds.width,
+            "y": (rect.y0 - bounds.y0) / bounds.height,
+            "w": rect.width / bounds.width,
+            "h": rect.height / bounds.height,
+        }
     ]
 
 
@@ -88,17 +88,17 @@ def parse(blob, name, kind):
             ("partial" if ids else "failed") if reason else ("ok" if ids else "blank")
         )
         units.append(
-            dict(
-                id=f"{revision}/u{len(units)}",
-                docId=doc_id,
-                revision=revision,
-                kind=unit_kind,
-                loc=loc,
-                page=page,
-                status=status,
-                reason=reason,
-                rowIds=ids,
-            )
+            {
+                "id": f"{revision}/u{len(units)}",
+                "docId": doc_id,
+                "revision": revision,
+                "kind": unit_kind,
+                "loc": loc,
+                "page": page,
+                "status": status,
+                "reason": reason,
+                "rowIds": ids,
+            }
         )
 
     def add(text, loc, page=None, **extra):
@@ -138,6 +138,10 @@ def parse(blob, name, kind):
                 width, height = image.size
             clip = pymupdf.Rect(bbox or [0, 0, width, height])
             for i, (box, text, score) in enumerate(lines, 1):
+                if re.search(
+                    r"(?:有效期至|截止日期|到期日)[：:\s]*\d{0,3}$", text.strip()
+                ):
+                    warnings.append(f"{loc} OCR 第{i}行日期疑似截断，请核实")
                 if float(score) < 0.75:
                     warnings.append(f"{loc} OCR 第{i}行置信度低，请核实")
                 add(
@@ -154,7 +158,7 @@ def parse(blob, name, kind):
                     ),
                     bbox=bbox,
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001 - isolate third-party parser failures per unit
             warnings.append(loc + " 图片识别失败，请补录原文")
 
     def table(grid, label, page=None, box=None, headers=None, row_boxes=None):
@@ -217,7 +221,7 @@ def parse(blob, name, kind):
                 p += 1
                 loc = f"段落 {p}"
                 style = node.style.name if node.style else ""
-                m = re.match(r"(?:Heading|标题)\s*(\d+)", style, re.I)
+                m = re.match(r"(?:Heading|标题)\s*(\d+)", style, re.IGNORECASE)
                 if m:
                     chapter[:] = chapter[: int(m[1]) - 1] + [node.text.strip()]
                 start, w = len(rows), len(warnings)
@@ -254,9 +258,8 @@ def parse(blob, name, kind):
                                 if b[6] == 0 and edge(page, b)
                             }
                         )
-                    except Exception:
-                        # The per-page pass below records parse failures.
-                        continue
+                    except (RuntimeError, ValueError, IndexError):
+                        warnings.append(f"第 {index + 1} 页页眉识别失败，请核实")
             last = None
             for number in range(1, len(pdf) + 1):
                 label = f"第 {number} 页"
@@ -266,7 +269,7 @@ def parse(blob, name, kind):
                     boxes = []
                     try:
                         tables = page.find_tables().tables
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - isolate third-party parser failures per unit
                         tables = []
                         warnings.append(label + " 表格结构需人工核对")
                     for j, t in enumerate(tables, 1):
@@ -374,9 +377,18 @@ def parse(blob, name, kind):
                                 number,
                                 list(rect),
                             )
-                except Exception:
+                except Exception:  # noqa: BLE001 - isolate third-party parser failures per unit
                     warnings.append(label + " 解析不完整，请核实原页")
                 finally:
+                    page_rows = rows[start:]
+                    if page_rows and all(
+                        r.get("boxes")
+                        and all(
+                            b["y"] + b["h"] < 0.09 or b["y"] > 0.91 for b in r["boxes"]
+                        )
+                        for r in page_rows
+                    ):
+                        warnings.append(label + " 仅识别到页眉或页脚，请核实正文")
                     finish("page", label, start, w, number)
     elif ext in {".png", ".jpeg", ".jpg"}:
         scan(blob, name)
@@ -385,14 +397,14 @@ def parse(blob, name, kind):
         raise ValueError("增强解析支持 DOCX、PDF 和图片")
     if not rows and not warnings:
         warnings.append("未取得有效正文")
-    return dict(
-        id=doc_id,
-        revision=revision,
-        parser="本机增强",
-        units=units,
-        ignoredRows=ignored,
-        name=name,
-        kind=kind,
-        rows=rows,
-        warnings=warnings,
-    )
+    return {
+        "id": doc_id,
+        "revision": revision,
+        "parser": "本机增强",
+        "units": units,
+        "ignoredRows": ignored,
+        "name": name,
+        "kind": kind,
+        "rows": rows,
+        "warnings": warnings,
+    }

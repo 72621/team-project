@@ -171,6 +171,8 @@ export async function decode(file, kind, progress = () => {}) {
       if (fragments.length) {
         fragments.forEach(({ text, bbox, confidence }, i) => {
           const { x0, y0, x1, y1 } = bbox
+          if (/(?:有效期至|截止日期|到期日)[：:\s]*\d{0,3}$/.test(text.trim()))
+            warn(label + ' OCR 第 ' + (i + 1) + ' 行日期疑似截断，请核实')
           if (confidence < 75) warn(label + ' OCR 第 ' + (i + 1) + ' 行置信度低，请人工核实')
           add(text, label + ' · OCR · 第 ' + (i + 1) + ' 行', {
             page,
@@ -224,6 +226,7 @@ export async function decode(file, kind, progress = () => {}) {
             const view = page.getViewport({ scale: 1 })
             const lines = pdfLines(items, view)
             if (
+              onlyMargins(lines) ||
               lines
                 .map((l) => l.text)
                 .join('')
@@ -238,6 +241,8 @@ export async function decode(file, kind, progress = () => {}) {
           } catch (e) {
             warn('第 ' + i + ' 页解析失败，需人工核实：' + e.message)
           } finally {
+            if (onlyMargins(rows.slice(start)))
+              warn('第 ' + i + ' 页仅识别到页眉或页脚，请核实正文')
             unit('page', '第 ' + i + ' 页', i, start, warnings.slice(w).join('；'))
             page?.cleanup()
             progress(i / pdf.numPages)
@@ -322,4 +327,12 @@ export function pdfLines(items, view) {
   }
   if (text) flush()
   return lines
+}
+
+function onlyMargins(rows) {
+  const content = rows.filter((r) => r.text.trim())
+  return (
+    content.length > 0 &&
+    content.every((r) => r.boxes?.length && r.boxes.every((b) => b.y + b.h < 0.09 || b.y > 0.91))
+  )
 }

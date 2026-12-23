@@ -34,7 +34,12 @@ function fileStats(d) {
     else {
       if (!u.unknownTotal) g[u.status]++
       const candidates = u.rowIds.map((id) => rows.get(id)).filter(Boolean)
-      const row = candidates.find((r) => r.scan && r.confidence < 0.75) || candidates[0]
+      const row =
+        candidates.find(
+          (r) =>
+            r.scan &&
+            (r.confidence < 0.75 || /(?:有效期至|截止日期|到期日)[：:\s]*\d{0,3}$/.test(r.text))
+        ) || candidates[0]
       const page = u.page ?? row?.page ?? null
       gaps.push({
         id: u.id,
