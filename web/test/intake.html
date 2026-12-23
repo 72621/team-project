@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>文件与规则 · 独立联调</title>
+  <style>
+    body {
+      font: 15px 'Microsoft Yahei';
+      background: #f4f8fc;
+      margin: 30px auto;
+      width: 92%;
+      max-width: 1080px;
+    }
+    main {
+      display: grid;
+      gap: 24px;
+    }
+  </style>
+  <div id="app"></div>
+  <script type="module">
+    import { createApp, reactive, h } from 'vue'
+    import Input from '../audit/Input.vue'
+    import Rules from '../audit/Rules.vue'
+    import { extract } from '../audit/parse.js'
+    const state = reactive({
+      docs: [],
+      rules: [],
+      templates: [],
+      library: [],
+      config: { mode: '全量', category: '资格' },
+      center: false,
+    })
+    function update(docs) {
+      state.docs = docs
+      const rows = docs.filter((d) => d.kind === '招标文件').flatMap((d) => d.rows)
+      const previous = new Map(state.rules.map((r) => [r.id, r]))
+      state.rules = [
+        ...extract(rows).map((r) => {
+          const old = previous.get(r.id)
+          return old && !r.conflict ? { ...old, sources: r.sources, source: r.source } : r
+        }),
+        ...state.rules.filter((r) => r.origin !== '招标'),
+      ]
+    }
+    createApp({
+      render() {
+        return h('main', [
+          h('div', [
+            '独立联调 · 仅合成数据 · 刷新后重置 · 未接质检引擎　',
+            h(
+              'button',
+              { onClick: () => (state.center = !state.center) },
+              state.center ? '返回项目' : '规则中心'
+            ),
+          ]),
+          h(Input, { docs: state.docs, 'onUpdate:docs': update }),
+          h(Rules, {
+            rules: state.rules,
+            config: state.config,
+            library: state.library,
+            templates: state.templates,
+            center: state.center,
+          }),
+        ])
+      },
+    }).mount('#app')
+  </script>
+</html>
