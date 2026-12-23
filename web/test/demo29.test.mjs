@@ -184,3 +184,13 @@ test('链路换序后仅备用链路降档', async () => {
     bad.length && bad.every((i) => i.reason.includes('备用链路') && !i.reason.includes('主链路'))
   )
 })
+
+test('暂停中的 AI 或仅有上版复跑记录不能切版', () => {
+  const p = cloudProject()
+  p.audit2.runs.push({}, {})
+  p.audit2.ai = { job: { state: 'paused' } }
+  assert.throws(() => nextDemo(p))
+  p.audit2.ai.job = null
+  const v2 = nextDemo(p)
+  assert.throws(() => nextDemo(v2))
+})

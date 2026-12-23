@@ -289,12 +289,13 @@ export function nextDemo(p) {
     !p.demo ||
     !a?.demo29 ||
     a.task ||
-    a.ai?.job?.status === 'running' ||
-    a.runs.length < a.demo29.version
+    ['running', 'queued', 'paused'].includes(a.ai?.job?.state) ||
+    a.runs.length <= (a.demo29.previousRuns ?? 0)
   )
     throw Error('仅支持已完成本版审查的云海示例')
   const next = cloudProject(a.demo29.version + 1)
   next.id = p.id
+  next.audit2.demo29.previousRuns = a.runs.length
   next.audit2.runs = JSON.parse(JSON.stringify(a.runs))
   return next
 }
