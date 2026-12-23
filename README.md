@@ -2,7 +2,7 @@
 
 中国联通 AI 黑客松参赛原型。项目把第 12 题的政企方案辅助生成与第 29 题的投标文件质检串在一起。用户可以拆解招标要求、核对引用、生成应答、复查风险并对比整改前后的版本。所有内置数据均为模拟材料，输出需人工审核。
 
-[在线体验](https://biaozhitong-demo.attentivecoast65.chatgpt.site/) · [团队协作指南](CONTRIBUTING.md) · [提交合并请求](https://github.com/72621/team-project/compare) · [自动检查](https://github.com/72621/team-project/actions)
+[第 29 题第二阶段 · 本机 AI 质检与验证](docs/v3/README.md) · [在线体验](https://biaozhitong-demo.attentivecoast65.chatgpt.site/) · [团队协作指南](CONTRIBUTING.md) · [提交合并请求](https://github.com/72621/team-project/compare) · [自动检查](https://github.com/72621/team-project/actions)
 
 ## 先选开发版本
 

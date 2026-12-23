@@ -1,7 +1,9 @@
 <script setup>
 import { ref, nextTick } from 'vue'
+import { api } from './ai.js'
 import { kinds, accept, decode, replaceDocs, previewPdf } from './input.js'
-const props = defineProps({ docs: { type: Array, required: true } })
+const enhanced = ref(false)
+const props = defineProps({ disabled: Boolean, docs: { type: Array, required: true } })
 const emit = defineEmits(['update:docs', 'preview'])
 const kind = ref(kinds[0]),
   paste = ref(''),
@@ -15,7 +17,7 @@ const viewer = ref(),
   page = ref(1),
   previewError = ref('')
 async function upload(files, old) {
-  if (busy.value) return
+  if (busy.value || props.disabled) return
   errors.value = []
   const items = []
   const category = old?.kind ?? kind.value
@@ -24,11 +26,16 @@ async function upload(files, old) {
       busy.value = file.name
       percent.value = 0
       try {
-        const doc = await decode(
-          file,
-          category,
-          (value) => (percent.value = Math.round(value * 100))
-        )
+        let doc
+        if (enhanced.value && /\.(pdf|docx|png|jpe?g)$/i.test(file.name)) {
+          const data = new FormData()
+          data.append('file', file)
+          data.append('kind', category)
+          doc = await api('documents', data)
+          doc.id = crypto.randomUUID()
+          percent.value = 100
+        } else
+          doc = await decode(file, category, (value) => (percent.value = Math.round(value * 100)))
         items.push(doc)
         sources.set(doc.id, file)
       } catch (e) {
@@ -89,21 +96,34 @@ function selectRow(r) {
 </script>
 <template>
   <section class="intake">
+    <p v-if="disabled">请先在 AI 核验中完成或取消当前任务，再替换资料。</p>
+    <div>
+      <input id="enhanced" type="checkbox" v-model="enhanced" :disabled="!!busy || disabled" />
+      <label for="enhanced">本机增强解析 · 表格结构、图片及扫描 OCR（需启动本地服务）</label>
+    </div>
     <header>
       <h2>项目文件</h2>
-      <select v-model="kind" aria-label="上传分类" :disabled="!!busy">
+      <select v-model="kind" aria-label="上传分类" :disabled="!!busy || disabled">
         <option v-for="k in kinds" :key="k">{{ k }}</option>
       </select>
     </header>
     <label class="dropzone" @dragover.prevent @drop.prevent="upload($event.dataTransfer.files)">
       <strong>拖入文件或点击批量选择 · {{ kind }}</strong>
       <span>PDF、DOCX、XLSX、PNG、JPG、TXT · 在本机解析</span>
-      <input type="file" multiple :accept="accept" :disabled="!!busy" @change="pick($event)" />
+      <input
+        type="file"
+        multiple
+        :accept="accept"
+        :disabled="!!busy || disabled"
+        @change="pick($event)"
+      />
     </label>
     <details>
       <summary>粘贴文本</summary>
       <textarea v-model="paste" rows="4" placeholder="粘贴原文，保留章节和换行"></textarea
-      ><button :disabled="!!busy || !paste.trim()" @click="addText">添加到{{ kind }}</button>
+      ><button :disabled="!!busy || disabled || !paste.trim()" @click="addText">
+        添加到{{ kind }}
+      </button>
     </details>
     <p v-if="busy" role="status">
       {{ busy }} <progress :value="percent" max="100" /> {{ percent }}%
@@ -115,7 +135,7 @@ function selectRow(r) {
         <select
           :value="doc.kind"
           aria-label="调整文件分类"
-          :disabled="!!busy"
+          :disabled="!!busy || disabled"
           @change="change(doc, $event.target.value)"
         >
           <option v-for="k in kinds" :key="k">{{ k }}</option>
@@ -123,7 +143,7 @@ function selectRow(r) {
         <button @click="show(doc)">预览</button>
         <button
           v-if="sources.has(doc.id)"
-          :disabled="!!busy"
+          :disabled="!!busy || disabled"
           @click="upload([sources.get(doc.id)], doc)"
         >
           重新解析
@@ -133,10 +153,10 @@ function selectRow(r) {
             type="file"
             multiple
             :accept="accept"
-            :disabled="!!busy"
+            :disabled="!!busy || disabled"
             @change="pick($event, doc)"
         /></label>
-        <button :disabled="!!busy" @click="remove(doc)">移除</button>
+        <button :disabled="!!busy || disabled" @click="remove(doc)">移除</button>
       </header>
       <small v-if="!sources.has(doc.id)"
         >原文件未驻留，请重新选择文件替换以重新解析或预览 PDF 原页。</small

@@ -23,6 +23,7 @@ export function tables(project, run) {
     ['检查引擎', run.engine, '评分接入', run.scoring ? '是' : '否'],
     ['耗时(秒)', esc(run.duration), '文件数', esc(run.files.length)],
   ]
+  if (run.ai) base.push(['AI 核验模式', run.ai.mode, '本次模型 Token', run.ai.stats?.tokens ?? '—'])
   s('基本信息', [['字段', '值', '字段', '值'], ...base])
 
   const fc = run.files.map((f) => [f.name, f.kind, f.count, esc((f.warnings || []).join('；'))])

@@ -1,5 +1,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import Assistant from './Assistant.vue'
+import { initialAI, invalidate } from './ai.js'
 import Coverage from './Coverage.vue'
 import { matrix, projectRules, applicableRules } from './coverage.js'
 import BasicInput from './BasicInput.vue'
@@ -26,9 +28,19 @@ const emit = defineEmits(['changed'])
 const p = props.project
 p.audit2 ??= init(p)
 const a = p.audit2
+a.ai ??= initialAI()
 const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
-const steps = ['文件上传', '招标解析', '重点审查', '智能质检', '模拟评标', '质检报告', '整改复核']
+const steps = [
+  '文件上传',
+  '招标解析',
+  '重点审查',
+  '智能质检',
+  '模拟评标',
+  '质检报告',
+  '整改复核',
+  'AI 核验',
+]
 const index = ref(a.selected ?? a.runs.length - 1),
   run = computed(() => a.runs[index.value]),
   past = computed(() => index.value !== a.runs.length - 1)
@@ -67,6 +79,7 @@ function update(docs) {
   const previous = a.docs.filter((d) => d.kind === '招标文件').map((d) => d.id)
   a.task = null
   a.dirty = true
+  invalidate(a.ai, a.docs, docs)
   a.docs = docs
   const now = docs.filter((d) => d.kind === '招标文件').map((d) => d.id)
   if (JSON.stringify(previous) !== JSON.stringify(now) || !a.rules.length) parse()
@@ -76,7 +89,8 @@ function update(docs) {
   }
   if (replacement && revising.value) {
     revising.value = false
-    nextTick(start)
+    if (a.ai.needsReview) step(7)
+    else nextTick(start)
   }
 }
 function parse() {
@@ -86,6 +100,10 @@ function parse() {
 }
 if ((!a.rules.length || !a.coverageVersion) && parser) parse()
 const entries = computed(() => matrix(split(a.docs).tender, a.rules, a.config))
+function startAI() {
+  if (a.config.mode !== '全量') a.config.mode = '全量'
+  start()
+}
 function step(n) {
   a.step = n
   error.value = ''
@@ -206,6 +224,14 @@ function select(i) {
     </div>
     <div v-if="error" role="alert" class="panel danger">{{ error }}</div>
     <fieldset :disabled="running">
+      <Assistant
+        v-if="a.step === 7 || a.ai.job"
+        v-show="a.step === 7"
+        :state="a"
+        :library="library"
+        @run="startAI"
+        @preview="preview"
+      />
       <div v-if="a.step === 0 && revising" class="panel">
         选中原投标文件并替换，保存后将自动复核。<button @click="revising = false">
           改为手动复核
@@ -214,6 +240,7 @@ function select(i) {
       <Input
         ref="inputPanel"
         v-show="a.step === 0"
+        :disabled="['running', 'queued', 'paused'].includes(a.ai.job?.state)"
         :docs="a.docs"
         @update:docs="update"
         @preview="preview"
