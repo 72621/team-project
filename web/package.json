@@ -7,7 +7,7 @@
     "dev": "node scripts/assets.mjs && vite",
     "build": "node scripts/assets.mjs && vite build",
     "preview": "vite preview",
-    "test": "node --test test/flow.test.mjs",
+    "test": "node --test",
     "models": "python ../desktop/models.py --web"
   },
   "dependencies": {

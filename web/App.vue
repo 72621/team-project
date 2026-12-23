@@ -1,4 +1,9 @@
 <script setup>
+import { init } from './audit/run.js'
+import Workspace from './audit/Workspace.vue'
+import Dashboard from './audit/Dashboard.vue'
+import { pending } from './audit/metrics.js'
+import './audit/platform.css'
 const semanticReady = __SEMANTIC_READY__
 import { ref, computed, onMounted, nextTick } from 'vue'
 import {
@@ -12,8 +17,6 @@ import {
   CirclePlay,
   Files,
   FileCheck2,
-  ShieldAlert,
-  Database,
   ChevronRight,
   GraduationCap,
   Hospital,
@@ -74,9 +77,10 @@ const nav = [
 ]
 const tabs = [
   ['项目资料', Files],
-  ['方案生成', Sparkles],
-  ['智能质检', ScanLine],
-  ['版本复核', History],
+  ['辅助方案', Sparkles],
+  ['原版报告', ScanLine],
+  ['原版复核', History],
+  ['智能质检 V2', ShieldCheck],
 ]
 const icons = {
   教育: GraduationCap,
@@ -111,33 +115,11 @@ const history = computed(() =>
 const risks = computed(() =>
   list.value.flatMap((x) => (last(x)?.issues || []).map((y) => ({ x, y })))
 )
-const counts = computed(() => levels.map((l) => risks.value.filter((r) => r.y.level == l).length))
-const ring = computed(() => {
-  let [a, b] = counts.value,
-    n = risks.value.length || 1
-  return {
-    background: risks.value.length
-      ? 'conic-gradient(#eb3344 0 ' +
-        (a / n) * 100 +
-        '%,#ff9a43 0 ' +
-        ((a + b) / n) * 100 +
-        '%,#558afa 0)'
-      : '#edf1f6',
-  }
-})
-const stats = computed(() => [
-  ['投标项目', list.value.length, '个', FolderKanban, 'blue'],
-  ['质检次数', history.value.length, '次', FileCheck2, 'green'],
-  ['待核风险', risks.value.length, '项', ShieldAlert, 'red'],
-  ['知识条目', db.value.kb.length, '条', Database, 'purple'],
-])
 const match = (s) => s.toLowerCase().includes(query.value.trim().toLowerCase())
 const projects = computed(() =>
-  page.value === 0
-    ? list.value.slice(0, 5)
-    : list.value.filter(
-        (x) => match(x.name + x.industry) && ['全部', x.industry].includes(filter.value)
-      )
+  list.value.filter(
+    (x) => match(x.name + x.industry) && ['全部', x.industry].includes(filter.value)
+  )
 )
 const knowledge = computed(() =>
   db.value.kb.filter((x) => match(x.title + x.text) && ['全部', x.category].includes(filter.value))
@@ -164,15 +146,21 @@ const changes = computed(() => {
   ]
 })
 const status = (x) =>
-  !last(x)
-    ? x.draft
-      ? '待质检'
-      : '待起草'
-    : last(x).bid !== x.bid || last(x).tender !== x.tender
-      ? '待复核'
-      : last(x).issues.length
+  x.audit2?.dirty
+    ? '待复核'
+    : x.audit2?.runs.length
+      ? x.audit2.runs.at(-1).items.some(pending)
         ? '待整改'
         : '已质检'
+      : !last(x)
+        ? x.draft
+          ? '待质检'
+          : '待起草'
+        : last(x).bid !== x.bid || last(x).tender !== x.tender
+          ? '待复核'
+          : last(x).issues.length
+            ? '待整改'
+            : '已质检'
 let timer,
   notifier,
   chain = Promise.resolve()
@@ -205,6 +193,10 @@ async function job(name, fn) {
 onMounted(() =>
   job('正在载入工作台', async () => {
     db.value = await api('state')
+    db.value.library ??= []
+    db.value.templates ??= []
+    db.value.demoLibrary ??= []
+    db.value.demoTemplates ??= []
     ai.value = false
   })
 )
@@ -249,7 +241,7 @@ function switchTab(n, i = p.value.versions.length - 1) {
   pick('全部')
   window.scrollTo(0, 0)
 }
-function open(x, n = last(x) ? 2 : x.draft ? 1 : 0, i = x.versions.length - 1) {
+function open(x, n = 4, i = x.versions.length - 1) {
   go(1)
   p.value = x
   switchTab(n, i)
@@ -259,6 +251,17 @@ function pick(f) {
   filter.value = f
   selected.value = 0
   editing.value = ''
+}
+const hasTemplates = Object.keys(import.meta.glob('./audit/Rules.vue')).length > 0
+function templateProject() {
+  quick()
+  p.value.audit2 = init(p.value)
+  p.value.audit2.step = 2
+}
+function quick() {
+  create()
+  form.value.name = '快速质检 ' + new Date().toLocaleString()
+  submitProject()
 }
 function create() {
   form.value = {
@@ -276,7 +279,7 @@ function create() {
 function submitProject() {
   if (!form.value.name.trim()) return notify('请填写项目名称')
   db.value.projects.push(form.value)
-  open(form.value, 0)
+  open(form.value, 4)
   save()
 }
 async function demo() {
@@ -294,7 +297,7 @@ async function demo() {
       db.value.projects.push(x)
       cur = db.value.projects.at(-1)
     }
-    open(cur, 0)
+    open(cur, 4)
     save()
     notify('已载入模拟招标文件与投标初稿')
   })
@@ -479,33 +482,24 @@ function showIssue(project, issue) {
     <template v-if="page === 0">
       <section class="hero">
         <div class="kicker"><span></span>中国联通　/　政企 AI 黑客松</div>
-        <h1>智能投标工作台</h1>
-        <p>从招标解读、方案生成到投标质检，全流程辅助政企售前。</p>
+        <h1>政企 AI 投标质检平台</h1>
+        <p>定稿、送审与上传前，逐项核对投标依据和整改进度。</p>
         <div class="row">
-          <button class="primary" @click="create"><Plus />新建项目</button
-          ><button @click="demo"><CirclePlay />体验示例</button>
+          <button class="primary" @click="create"><Plus />新建质检项目</button
+          ><button @click="demo"><CirclePlay />体验示例</button
+          ><button @click="quick"><Upload />快速上传标书</button
+          ><button v-if="hasTemplates" @click="templateProject"><BookMarked />使用质检模板</button>
         </div>
       </section>
-      <section class="stats card">
-        <button
-          v-for="([label, val, unit, ic, c], i) in stats"
-          @click="i === 2 ? (modal = '待核风险') : go([1, 3, 1, 2][i])"
-        >
-          <div class="icon" :class="c"><component :is="ic" /></div>
-          <div>
-            <div class="gray">{{ label }}</div>
-            <b>{{ val }}</b> <small>{{ unit }}</small>
-          </div>
-        </button>
-      </section>
+      <Dashboard class="v2" :projects="list" :library="db.library || []" @open="open($event, 4)" />
     </template>
-    <template v-if="page < 2 && !p">
+    <template v-if="page === 1 && !p">
       <div :class="{ home: page === 0 }">
         <section class="card tableCard">
           <div class="heading">
             <h2>{{ page === 0 ? '最近项目' : '项目管理' }}</h2>
             <button v-if="page === 0" class="plain subtle" @click="go(1)">全部项目</button
-            ><button v-else class="primary" @click="create"><Plus />新建项目</button>
+            ><button v-else class="primary" @click="create"><Plus />新建质检项目</button>
           </div>
           <div class="row toolbar" v-if="page === 1">
             <label class="search"
@@ -533,8 +527,7 @@ function showIssue(project, issue) {
                       <div class="icon mini" :class="colors[industries.indexOf(x.industry)]">
                         <component :is="icons[x.industry] || Network" />
                       </div>
-                      <b>{{ x.name }}</b
-                      ><small v-if="x.demo" class="tag">示例</small>
+                      <b>{{ x.name }}</b><small v-if="x.demo" class="tag">示例</small>
                     </div>
                   </td>
                   <td>
@@ -553,7 +546,13 @@ function showIssue(project, issue) {
                     >
                   </td>
                   <td :class="{ danger: last(x)?.issues.length }">
-                    {{ last(x) ? last(x).issues.length + ' 项' : '—' }}
+                    {{
+                      x.audit2?.runs.length
+                        ? x.audit2.runs.at(-1).items.filter(pending).length + ' 项'
+                        : last(x)
+                          ? last(x).issues.length + ' 项'
+                          : '—'
+                    }}
                   </td>
                   <td class="subtle">{{ stamp(x.updated) }}</td>
                   <td>
@@ -571,37 +570,6 @@ function showIssue(project, issue) {
             </table>
           </div>
           <div class="empty" v-if="!projects.length">暂无匹配项目</div>
-        </section>
-        <section v-if="page === 0" class="card chart">
-          <div class="heading">
-            <h2>风险分布</h2>
-            <span class="subtle">各项目最新版</span>
-          </div>
-          <div class="plot">
-            <button class="ring" :style="ring" @click="modal = '待核风险'">
-              <div>
-                <b>{{ risks.length }}</b
-                >待核风险
-              </div>
-            </button>
-            <div class="legend">
-              <button
-                class="plain"
-                v-for="(l, i) in levels"
-                @click="showRisks(l + '风险')"
-              >
-                <i :class="'dot l' + i"></i>{{ l }}风险 <b>{{ counts[i] }}</b>
-              </button>
-            </div>
-          </div>
-          <div
-            class="callout"
-            v-if="counts[0]"
-            @click="showRisks('高风险')"
-          >
-            <ShieldAlert />优先处理 {{ counts[0] }} 项高风险问题
-          </div>
-          <div class="callout green" v-else><ShieldCheck />暂未检出高风险问题</div>
         </section>
       </div></template
     >
@@ -633,6 +601,27 @@ function showIssue(project, issue) {
       </div>
       <div class="empty" v-if="!knowledge.length">暂无匹配条目</div>
     </template>
+    <section v-if="page === 3" class="v2">
+      <div class="panel">
+        <h2>V2 质检记录</h2>
+        <div v-for="x in list.filter((x) => x.audit2?.runs.length)" class="bar">
+          <b>{{ x.name }}{{ x.demo ? ' · 示例' : '' }}</b>
+          <button
+            v-for="(v, i) in x.audit2.runs"
+            @click="
+              () => {
+                x.audit2.step = 5
+                x.audit2.selected = i
+                open(x, 4)
+              }
+            "
+          >
+            V{{ i + 1 }} · {{ stamp(v.date) }}
+          </button>
+        </div>
+        <p v-if="!list.some((x) => x.audit2?.runs.length)">暂无 V2 记录</p>
+      </div>
+    </section>
     <section v-if="page === 3" class="card tableCard">
       <div class="heading">
         <h2>质检记录</h2>
@@ -679,10 +668,23 @@ function showIssue(project, issue) {
         <small class="subtle">{{ saved }}</small>
       </div>
       <div class="steps card">
-        <button v-for="([t, ic], i) in tabs" :class="{ active: tab === i }" @click="switchTab(i)">
+        <button
+          v-for="([t, ic], i) in tabs"
+          :style="{ order: i === 4 ? -1 : i === 1 ? 5 : 0 }"
+          :class="{ active: tab === i }"
+          @click="switchTab(i)"
+        >
           <component :is="ic" />{{ t }}
         </button>
       </div>
+      <Workspace
+        v-if="tab === 4"
+        :key="p.id"
+        :project="p"
+        :db="db"
+        :save="save"
+        @changed="changed"
+      />
       <template v-if="tab === 0">
         <section class="card block">
           <div class="row">
@@ -738,7 +740,8 @@ function showIssue(project, issue) {
         </div>
         <div class="row bottom">
           <button @click="save()"><Save />保存</button
-          ><label v-if="semanticReady" class="row"><input type="checkbox" v-model="ai" />语义增强（首次约 35 MB）</label
+          ><label v-if="semanticReady" class="row"
+            ><input type="checkbox" v-model="ai" />语义增强（首次约 35 MB）</label
           ><button class="right" @click="generate"><Sparkles />生成方案</button
           ><button class="primary" @click="run()">
             <ScanLine />{{ last(p) ? '重新质检' : '开始质检' }}
@@ -749,7 +752,8 @@ function showIssue(project, issue) {
         <div class="heading title">
           <h2>方案初稿 <span class="pill orange">待人工审核</span></h2>
           <div class="row">
-            <label v-if="semanticReady" class="row"><input type="checkbox" v-model="ai" />语义增强</label
+            <label v-if="semanticReady" class="row"
+              ><input type="checkbox" v-model="ai" />语义增强</label
             ><button @click="generate"><Sparkles />{{ p.draft ? '重新生成' : '生成方案' }}</button
             ><button v-if="p.draft" @click="download('draft')"><Download />导出 Word</button
             ><button v-if="p.draft" class="primary" @click="transfer">写入投标应答</button>
@@ -782,8 +786,9 @@ function showIssue(project, issue) {
           </div>
           <section class="card block mapping" v-for="(r, i) in p.draft.rows">
             <div>
-              <span class="pill" :class="r.kind === '实质条款' ? 'red' : 'blue'">{{ r.kind }}</span
-              >　<b>{{ i + 1 }}. {{ r.title }}</b>
+              <span class="pill" :class="r.kind === '实质条款' ? 'red' : 'blue'">{{
+                r.kind
+              }}</span>　<b>{{ i + 1 }}. {{ r.title }}</b>
               <p>{{ r.text }}</p>
               <details v-if="r.source">
                 <summary><BookOpen /> {{ r.source }}</summary>
@@ -800,7 +805,7 @@ function showIssue(project, issue) {
           </section></template
         >
       </template>
-      <template v-if="tab >= 2 && !result"
+      <template v-if="(tab === 2 || tab === 3) && !result"
         ><section class="card empty">
           <FileSearch />
           <h3>还没有质检记录</h3>
@@ -808,7 +813,7 @@ function showIssue(project, issue) {
           <button class="primary" @click="run()">开始质检</button>
         </section></template
       >
-      <template v-else-if="tab >= 2">
+      <template v-else-if="tab === 2 || tab === 3">
         <div class="heading title">
           <div class="row">
             <h2>{{ tab === 2 ? '质检报告' : '复核对比' }}</h2>
@@ -863,8 +868,9 @@ function showIssue(project, issue) {
               :class="{ on: mode === i }"
               @click="mode = i"
             >
-              {{ s }}</button
-            ><small class="subtle right">定位到应答不代表达标，结果须人工复核</small>
+              {{ s }}</button><small class="subtle right"
+              >定位到应答不代表达标，结果须人工复核</small
+            >
           </div>
           <template v-if="mode === 0">
             <div class="audit">
