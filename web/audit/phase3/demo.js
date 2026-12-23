@@ -214,7 +214,7 @@ export function demoBundle(version = 1) {
   const docs = [
     spec,
     document('amend', '澄清公告.pdf', tender, 'T1', [
-      ['云海市云帆学园 · 补充说明', '本次材料以北京时间为准，金额单位为人民币。'],
+      ['云海市云帆学园补充说明', '本次材料以北京时间为准，金额单位为人民币。'],
     ]),
     sheet,
     criteria,
@@ -262,6 +262,7 @@ export function demoBundle(version = 1) {
   ]
   const policy = {
     scoreId: 'yh/campus',
+    clause: performance,
     company,
     type,
     minAmount: 100,

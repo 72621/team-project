@@ -1,10 +1,11 @@
 """Render the offline JS inputs without importing the test oracle."""
 import json
+import re
 import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from docx import Document
 from openpyxl import Workbook
 from PIL import Image, ImageDraw, ImageFont
@@ -16,7 +17,7 @@ from reportlab.lib.utils import ImageReader
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'output/demo29'
 FONT = os.getenv('DEMO29_FONT', 'C:/Windows/Fonts/msyh.ttc')
-LABEL = '合成演示材料 · 云海市智慧校园项目 · '
+LABEL = '合成演示材料 / 云海市智慧校园项目 / '
 STAMP = datetime(2026, 6, 30)
 pdfmetrics.registerFont(UnicodeCIDFont('STSong-Light'))
 
@@ -38,12 +39,17 @@ def pdf(d, path, label):
             y = 110 + 38*i
             if d['id'] == 'tech':
                 c.rect(40, 800-y-28, 520, 38)
-            for j, ch in enumerate(row['text']):
-                x = 48 + j*12
-                if scan:
-                    draw.text((2*x, 2*y), ch, font=font, fill='black')
-                else:
-                    c.drawString(x, 800-y-13, ch)
+            text = row['text']
+            if scan:
+                for j, ch in enumerate(text):
+                    draw.text((96 + j*24, 2*y), ch, font=font, fill='black')
+            else:
+                # Keep digits contiguous for extractors while matching the shared Anchor box.
+                line = c.beginText(48, 800-y-13)
+                line.setFont('STSong-Light', 12)
+                line.setHorizScale(100 * len(text) * 12 / pdfmetrics.stringWidth(text, 'STSong-Light', 12))
+                line.textOut(text)
+                c.drawText(line)
         if scan:
             c.drawImage(ImageReader(image), 0, 0, 600, 800)
         c.showPage()
@@ -75,9 +81,9 @@ def office(d, path, label):
     with ZipFile(path, 'w', ZIP_DEFLATED) as z:
         for key, data in entries:
             if key == 'docProps/core.xml':
-                import re
+
                 data = re.sub(rb'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', b'2026-06-30T00:00:00Z', data)
-            from zipfile import ZipInfo
+
             z.writestr(ZipInfo(key, STAMP.timetuple()[:6]), data, ZIP_DEFLATED)
 
 
