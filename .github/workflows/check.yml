@@ -1,0 +1,42 @@
+name: Team checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: team-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            desktop/package-lock.json
+      - name: Install web dependencies
+        run: npm --prefix web ci --no-audit --no-fund
+      - name: Run browser rule regression tests
+        run: npm --prefix web test
+      - name: Build web
+        run: npm --prefix web run build
+      - name: Build desktop UI
+        run: |
+          npm --prefix desktop ci --no-audit --no-fund
+          npm --prefix desktop run build
+      - name: Check Python syntax
+        run: python3 -m py_compile desktop/*.py
