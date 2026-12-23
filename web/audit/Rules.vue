@@ -8,9 +8,9 @@ const props = defineProps({
   config: Object,
   center: Boolean,
 })
+const request = defineModel('request', { type: String, default: '' })
 const query = ref(''),
   filter = ref(''),
-  request = ref(''),
   draft = ref(null),
   editing = ref(null),
   target = ref('个人'),

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { addStandard } from './standards.js'
 import { score } from './score.js'
-const props = defineProps({ rows: Array, config: Object })
+const props = defineProps({ rows: Array, config: Object, readonly: Boolean })
 defineEmits(['preview'])
 const scores = computed(() => score(props.rows, []))
 const chapters = computed(() => [...new Set(props.rows.map((r) => r.chapter).filter(Boolean))])
@@ -31,7 +31,7 @@ function add() {
       <h3>招标依据</h3>
       <span class="badge">{{ rows.length }} 段原文</span
       ><span class="badge">{{ scores.length }} 项评分线索</span
-      ><span class="badge">补录 {{ config.extraScores?.length || 0 }} 项</span>
+      ><span v-if="!readonly" class="badge">补录 {{ config.extraScores?.length || 0 }} 项</span>
     </div>
     <details>
       <summary>文件大纲 · {{ chapters.length }} 个章节</summary>
@@ -54,7 +54,7 @@ function add() {
       </div>
     </details>
     <details open>
-      <summary>评分标准与补录</summary>
+      <summary>{{ readonly ? '评分标准' : '评分标准与补录' }}</summary>
       <div v-if="scores.length" class="scroll">
         <table>
           <thead>
@@ -77,35 +77,37 @@ function add() {
           </tbody>
         </table>
       </div>
-      <p>漏识别的分值可按原文补录，提交后仅进入人工评审。额外审查要求可在范围设置中添加。</p>
-      <div class="bar">
-        <input v-model="query" placeholder="按关键词找原文" @input="choice = ''" />
-        <select aria-label="评分来源" v-model="choice" style="max-width: min(100%, 480px)">
-          <option value="">请选择原文 · 前 80 个匹配段落</option>
-          <option v-for="r in options" :value="r">
-            {{ r.file }} {{ r.loc }} {{ r.text.slice(0, 80) }}
-          </option>
-        </select>
-        <button v-if="choice" @click="$emit('preview', choice)">查看原文</button>
-      </div>
-      <div class="bar">
-        <input v-model="name" placeholder="评分项名称" />
-        <input
-          type="number"
-          min="0"
-          step="any"
-          v-model.number="max"
-          placeholder="满分"
-          style="width: 105px"
-        />
-        <input v-model="reason" placeholder="补录依据或公式" />
-        <button @click="add">添加评分标准</button>
-        <span role="status">{{ message }}</span>
-      </div>
-      <div v-for="(s, i) in config.extraScores" class="bar">
-        <b>{{ s.name }} · {{ s.max }} 分</b>{{ s.source.loc }} {{ s.reason }}
-        <button @click="config.extraScores.splice(i, 1)">移除</button>
-      </div>
+      <template v-if="!readonly">
+        <p>漏识别的分值可按原文补录，提交后仅进入人工评审。额外审查要求可在范围设置中添加。</p>
+        <div class="bar">
+          <input v-model="query" placeholder="按关键词找原文" @input="choice = ''" />
+          <select aria-label="评分来源" v-model="choice" style="max-width: min(100%, 480px)">
+            <option value="">请选择原文 · 前 80 个匹配段落</option>
+            <option v-for="r in options" :value="r">
+              {{ r.file }} {{ r.loc }} {{ r.text.slice(0, 80) }}
+            </option>
+          </select>
+          <button v-if="choice" @click="$emit('preview', choice)">查看原文</button>
+        </div>
+        <div class="bar">
+          <input v-model="name" placeholder="评分项名称" />
+          <input
+            type="number"
+            min="0"
+            step="any"
+            v-model.number="max"
+            placeholder="满分"
+            style="width: 105px"
+          />
+          <input v-model="reason" placeholder="补录依据或公式" />
+          <button @click="add">添加评分标准</button>
+          <span role="status">{{ message }}</span>
+        </div>
+        <div v-for="(s, i) in config.extraScores" class="bar">
+          <b>{{ s.name }} · {{ s.max }} 分</b>{{ s.source.loc }} {{ s.reason }}
+          <button @click="config.extraScores.splice(i, 1)">移除</button>
+        </div>
+      </template>
     </details>
   </section>
 </template>

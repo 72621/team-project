@@ -8,7 +8,7 @@
           {{ riskSummary.text }}
         </span>
       </div>
-      <button class="primary" @click="$emit('export')">导出评分表</button>
+      <button v-if="!sample" class="primary" @click="$emit('export')">导出评分表</button>
     </div>
 
     <Opportunities
@@ -174,6 +174,7 @@ import { total, pending } from './metrics.js'
 const props = defineProps({
   run: { type: Object, required: true },
   stale: Boolean,
+  sample: Boolean,
   readonly: { type: Boolean, default: false },
 })
 

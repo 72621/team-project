@@ -18,7 +18,7 @@
             <div class="muted">整改率</div>
             <div class="big">{{ latestRate }}</div>
           </div>
-          <button class="primary" @click="$emit('revise')">上传修订版</button>
+          <button v-if="!readonly" class="primary" @click="$emit('revise')">上传修订版</button>
         </div>
       </div>
 
@@ -168,6 +168,7 @@ import { actual, total, rate, pending } from './metrics.js'
 const props = defineProps({
   runs: { type: Array, default: () => [] },
   index: { type: Number, default: -1 },
+  readonly: Boolean,
 })
 const emit = defineEmits(['select', 'revise', 'preview'])
 const version = ref(props.runs.length - 1)

@@ -1,5 +1,7 @@
 <script setup>
 import Standards from './Standards.vue'
+import AuditPreview from './AuditPreview.vue'
+import { isPreviewStep } from './preview.js'
 import BidEditor from './BidEditor.vue'
 import { changeDocs } from '../proposal/flow.js'
 import TimePanel from './phase3/TimePanel.vue'
@@ -43,10 +45,12 @@ a.ai ??= initialAI()
 const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
 import { steps } from '../help.js'
-const index = ref(a.selected ?? a.runs.length - 1),
+const index = ref(a.runs[a.selected] ? a.selected : a.runs.length - 1),
   run = computed(() => a.runs[index.value]),
   past = computed(() => index.value !== a.runs.length - 1)
 const revising = ref(false)
+const ruleRequest = ref('')
+const inputPanel = ref()
 const error = ref(''),
   progress = ref(''),
   running = ref(false),
@@ -78,10 +82,13 @@ function update(docs) {
       !a.docs.some((x) => x.id === d.id) &&
       a.docs.some((old) => old.kind === d.kind && !docs.some((next) => next.id === old.id))
   )
+  const currentStep = a.step
   changeDocs(p, docs, replacement ? '替换投标文件前' : null)
+  // File parsing may finish after the user has switched to another step.
+  a.step = currentStep
   if (replacement && revising.value) {
     revising.value = false
-    step(a.interpretation ? 2 : 1)
+    if (a.step === 0 && sourceRows.value.length) step(2)
   }
 }
 function parse() {
@@ -90,7 +97,7 @@ function parse() {
   a.coverageVersion = 2
 }
 if ((!a.rules.length || a.coverageVersion !== 2) && parser) parse()
-const entries = computed(() => matrix(split(a.docs).tender, a.rules, a.config))
+const entries = computed(() => matrix(sourceRows.value, a.rules, a.config))
 function startAI() {
   if (a.config.mode !== '全量') {
     error.value = '请先选择全量模式并确认范围，再合入手动核验结果'
@@ -103,11 +110,15 @@ const ignored = computed(() =>
 )
 const aiOpen = ref(a.step === 7)
 if (aiOpen.value) a.step = 2
-const sourceRows = computed(() => split(a.docs).tender)
-const ready = computed(() => {
-  const { tender, bid } = split(a.docs)
-  return !!(tender.length && bid.length)
-})
+const materials = computed(() => split(a.docs))
+const tenderRevision = computed(() =>
+  JSON.stringify(a.docs.filter((d) => d.kind === '招标文件').map((d) => [d.id, d.revision]))
+)
+const sourceRows = computed(() => materials.value.tender)
+const ready = computed(() => !!(sourceRows.value.length && materials.value.bid.length))
+const browsing = computed(() => isPreviewStep(a.step, !!sourceRows.value.length, !!run.value))
+const busy = computed(() => running.value || !!inputPanel.value?.busy)
+const reading = ref(false)
 const locked = computed(() => ['running', 'queued', 'paused'].includes(a.ai.job?.state))
 const selected = computed(() => engine?.select(a.rules, a.config) || [])
 const localState = () => ({ ...a, config: { ...a.config, mode: '全量' }, ai: initialAI() })
@@ -136,7 +147,8 @@ const invalid = (d) =>
   d.conditions.length > 24 ||
   d.conditions.some((c) => !c.trim())
 async function interpret() {
-  if (running.value || !sourceRows.value.length) return
+  if (busy.value || locked.value || !sourceRows.value.length) return
+  reading.value = true
   running.value = true
   paused = false
   error.value = ''
@@ -155,6 +167,7 @@ async function interpret() {
       else error.value = e.message
     }
   } finally {
+    reading.value = false
     running.value = false
     progress.value = ''
     if (!disposed) await props.save()
@@ -165,27 +178,15 @@ function step(n) {
     aiOpen.value = true
     n = 2
   }
-  if (n > 0 && n <= 2 && !sourceRows.value.length) {
-    error.value = '请先上传可读取的招标文件'
-    a.step = 0
-    return
-  }
-  if (n === 2 && !a.interpretation) n = 1
-  if (n >= 3 && !run.value) return
-  if (n === 1) p.quickAudit = false
   a.step = n
   error.value = ''
   window.scrollTo(0, 0)
-  if (n === 1 && !a.interpretation) a.interpretation = { drafts: [] }
-}
-if (!a.interpretation && sourceRows.value.length && [1, 2].includes(a.step) && !locked.value) {
-  a.step = 1
-  a.interpretation = { drafts: [] }
 }
 async function start(auto = false, manual = false) {
   if (
-    running.value ||
+    busy.value ||
     locked.value ||
+    !ready.value ||
     (!auto && a.step !== 2) ||
     (auto && (!p.quickAudit || a.step !== 0))
   )
@@ -195,6 +196,7 @@ async function start(auto = false, manual = false) {
     return
   }
   revising.value = false
+  const origin = a.step
   running.value = true
   paused = false
   progress.value = '正在核对原文'
@@ -254,12 +256,12 @@ async function start(auto = false, manual = false) {
     if (!result || disposed) return
     if (summary) result.aiSummary = summary
     timer.value?.stop()
-    result.phase3.time = measure(version.value)
+    result.phase3.time = measure(a.runs.length + 1)
     a.runs.push(result)
     index.value = a.runs.length - 1
     a.dirty = false
     p.quickAudit = false
-    step(3)
+    if (a.step === origin) step(3)
     await props.save()
   } catch (e) {
     error.value = e.message
@@ -305,12 +307,13 @@ async function download(type) {
     printing.value = false
   }
 }
-const inputPanel = ref(),
-  editor = ref(),
+const editor = ref(),
   timer = ref()
 a.timeEvents ??= []
 a.trials ??= {}
-const version = computed(() => (a.step >= 3 && !a.dirty ? a.runs.length : a.runs.length + 1))
+const version = computed(() =>
+  a.step >= 3 && run.value && !a.dirty && !running.value ? a.runs.length : a.runs.length + 1
+)
 const measure = (v) =>
   timeSummary(a.timeEvents, { projectId: p.id, version: v, demo: p.demo }, a.trials[v])
 function refreshTiming(v) {
@@ -327,7 +330,7 @@ function restoreDoc(item) {
   props.save()
 }
 function recheck() {
-  step(a.interpretation ? 2 : 1)
+  step(sourceRows.value.length ? 2 : 0)
   props.save()
 }
 function preview(row, historical = false) {
@@ -363,36 +366,31 @@ function select(i) {
 </script>
 <template>
   <div class="v2">
-    <div class="panel bar stepper">
+    <div class="panel bar stepper" role="navigation" aria-label="质检步骤">
       <button
         v-for="(name, i) in steps"
+        :key="name"
         :data-guide="i === 5 ? 'report' : null"
-        :disabled="
-          running ||
-          !!inputPanel?.busy ||
-          (i >= 3 && !run) ||
-          (i === 2 && !a.interpretation) ||
-          (i === 1 && !sourceRows.length)
-        "
+        :aria-current="a.step === i ? 'step' : undefined"
         :class="{ primary: a.step === i }"
         @click="step(i)"
       >
         {{ i + 1 }}　{{ name }}
       </button>
     </div>
-    <div class="bar notice">
+    <div v-if="!browsing" class="bar notice">
       <span
         >{{ p.demo ? '示例项目' : '本地项目' }} ·
         {{ engine ? '规则引擎' : '原版六类检查 · V2 引擎待接入，暂不执行重点配置' }} ·
         {{ scorer ? '原文评分' : '模拟评分待接入' }}</span
       ><span v-if="a.dirty && run">材料或范围已变更，上版报告仅供参考</span>
     </div>
-    <div v-if="p.demo && a.demo29" class="bar panel">
+    <div v-if="p.demo && a.demo29 && !browsing" class="bar panel">
       <b>云海合成标书 · 第 {{ a.demo29.version }} 稿</b>
       <span>用同一套招标要求对照三稿。切换稿件将重置当前示例配置。</span>
       <button
         :disabled="
-          running ||
+          busy ||
           locked ||
           (a.dirty && !!a.runs.length) ||
           !!a.task ||
@@ -404,7 +402,7 @@ function select(i) {
         载入下一稿
       </button>
     </div>
-    <details v-if="!past" class="panel">
+    <details v-if="!past && !browsing" class="panel">
       <summary>业务工时 · V{{ version }}　手动开始，各环节独立计时</summary>
       <TimePanel
         ref="timer"
@@ -428,7 +426,25 @@ function select(i) {
     </details>
     <BidEditor ref="editor" :project="p" @recheck="recheck" />
     <div v-if="error" role="alert" class="panel danger">{{ error }}</div>
-    <fieldset :disabled="running || !!inputPanel?.busy">
+    <div v-if="running || inputPanel?.busy" class="bar panel">
+      <span role="status">{{ progress || '正在读取文件 · ' + inputPanel.busy }}</span>
+      <button v-if="running && engine" @click="paused = true">
+        {{ reading ? '停止提取' : '暂停' }}
+      </button>
+    </div>
+    <AuditPreview
+      v-if="browsing"
+      :step="a.step"
+      :has-tender="!!sourceRows.length"
+      :has-bid="!!materials.bid.length"
+      @navigate="step"
+      @preview="preview($event, true)"
+    />
+    <div v-if="a.step === 2 && !ready" class="bar panel">
+      <span>可以先设置质检范围，补齐招标文件和投标材料后再开始质检。</span>
+      <button @click="step(0)">去上传文件</button>
+    </div>
+    <fieldset :disabled="busy">
       <details v-show="a.step === 2" class="panel" :open="aiOpen">
         <summary>高级选项 · 手动提取与核验</summary>
         <Assistant
@@ -466,8 +482,15 @@ function select(i) {
           </div>
         </details>
       </div>
-      <Standards v-if="a.step === 1" :rows="sourceRows" :config="a.config" @preview="preview" />
-      <section v-if="a.step === 1" class="panel">
+      <KeepAlive :key="tenderRevision">
+        <Standards
+          v-if="a.step === 1 && sourceRows.length"
+          :rows="sourceRows"
+          :config="a.config"
+          @preview="preview"
+        />
+      </KeepAlive>
+      <section v-if="a.step === 1 && sourceRows.length" class="panel">
         <h3>本机 AI 补充提取</h3>
         <p>基础规则已解析，可直接继续。使用本机接口前请启动千问服务，提取时只提交招标侧材料。</p>
 
@@ -490,7 +513,7 @@ function select(i) {
         </button>
       </details>
       <Coverage
-        v-if="a.step === 1"
+        v-if="a.step === 1 && sourceRows.length"
         :entries="entries"
         :docs="a.docs"
         :incomplete="a.docs.some((d) => d.warnings.length || !d.rows.length)"
@@ -502,22 +525,23 @@ function select(i) {
       <p v-if="a.step === 2 && entries.some((x) => x.status === '未识别')" class="danger">
         还有待确认的要求，请在“招标要求解读”中处理。
       </p>
-      <template v-if="a.step === 2">
-        <button v-if="Rules" @click="center = !center">
-          {{ center ? '返回设置' : '规则中心' }}
-        </button>
+      <button v-if="a.step === 2 && Rules" @click="center = !center">
+        {{ center ? '返回设置' : '规则中心' }}
+      </button>
+      <KeepAlive :key="'rules-' + tenderRevision">
         <Rules
-          v-if="Rules"
+          v-if="a.step === 2 && Rules"
+          v-model:request="ruleRequest"
           :rules="a.rules"
           :library="library"
           :templates="templates"
           :config="a.config"
           :center="center"
         />
-        <section v-else class="panel">
-          规则中心待接入。原版检查使用既有规则，不执行自定义条款。
-        </section>
-      </template>
+      </KeepAlive>
+      <section v-if="a.step === 2 && !Rules" class="panel">
+        规则中心待接入。原版检查使用既有规则，不执行自定义条款。
+      </section>
       <section v-if="a.step === 2 && !center" class="panel">
         <h3>本机 AI 补充检查</h3>
         <p v-if="a.config.mode !== '全量'">专项和自定义模式仅执行相应的规则，不附加 AI 检查。</p>
@@ -535,12 +559,7 @@ function select(i) {
           ><small>调用本机模型并检查全部适用项</small
           ><button @click="p.quickAudit = false">切换到常规流程</button></template
         >
-        <button
-          v-else-if="a.step < 2"
-          class="primary"
-          :disabled="!sourceRows.length || locked || (a.step === 1 && !a.interpretation)"
-          @click="step(a.step + 1)"
-        >
+        <button v-else-if="a.step < 2" class="primary" @click="step(a.step + 1)">
           下一步 · {{ steps[a.step + 1] }}
         </button>
         <template v-else-if="!center"
@@ -566,15 +585,13 @@ function select(i) {
                 : '确认范围并开始质检'
           "
         />
-        <span role="status">{{ progress }}</span>
       </div>
     </fieldset>
-    <button v-if="running && engine" @click="paused = true">
-      {{ a.step === 1 ? '停止提取' : '暂停' }}
-    </button>
     <template v-if="a.step >= 3 && a.step < 6 && run">
       <div class="bar panel">
-        <button v-if="!past && !a.dirty && !locked" @click="editor.open()">修订投标正文</button>
+        <button v-if="!past && !a.dirty && !locked && !busy" @click="editor.open()">
+          修订投标正文
+        </button>
         <select v-model="index">
           <option v-for="(v, i) in a.runs" :value="i">
             V{{ i + 1 }} · {{ new Date(v.date).toLocaleString() }}
@@ -605,7 +622,7 @@ function select(i) {
         :key="index"
         :run="run"
         :stale="a.dirty"
-        :readonly="past || a.dirty"
+        :readonly="past || a.dirty || busy"
         @export="download('score')"
         @preview="preview"
       />
@@ -641,7 +658,7 @@ function select(i) {
           :key="index"
           :items="run.items"
           :library="library"
-          :readonly="past || a.dirty || locked"
+          :readonly="past || a.dirty || locked || busy"
           @edit="editor.open($event)"
           @preview="preview"
         />
@@ -654,11 +671,9 @@ function select(i) {
         :title="p.name + ' · V' + (index + 1) + (p.demo ? ' · 示例' : '')"
       />
     </template>
-    <section v-if="a.step >= 3 && a.step < 6 && !run" class="panel">
-      尚无质检记录。<button @click="step(0)">返回文件上传</button>
-    </section>
     <Recheck
-      v-if="a.step === 6"
+      v-if="a.step === 6 && run"
+      :readonly="busy || locked"
       :runs="a.runs"
       :index="index"
       @select="select"
