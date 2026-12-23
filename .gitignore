@@ -39,5 +39,6 @@ desktop/models/
 desktop/data/
 web/public/ort-wasm-*
 web/public/cmaps/
+web/public/ocr/
 web/public/vocab.json
 .ruff_cache/
