@@ -2,7 +2,9 @@
 import Hint from '../Hint.vue'
 import Compare from './Compare.vue'
 import { clean } from './clean.js'
-import { automate } from './automatic.js'
+import DraftScope from './DraftScope.vue'
+import { blocks } from './ai.js'
+import { automate, extractDrafts, verifyDrafts } from './automatic.js'
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import Assistant from './Assistant.vue'
 import { initialAI, invalidate } from './ai.js'
@@ -56,7 +58,7 @@ onBeforeUnmount(() => {
 })
 watch([a, library, templates], () => emit('changed'), { deep: true })
 watch(
-  [() => a.rules, () => a.config],
+  [() => a.rules, () => a.config, () => a.interpretation],
   () => {
     a.task = null
     a.dirty = true
@@ -77,6 +79,7 @@ function update(docs) {
   invalidate(a.ai, a.docs, docs)
   a.docs = docs
   const now = docs.filter((d) => d.kind === '招标文件').map((d) => d.id)
+  if (JSON.stringify(previous) !== JSON.stringify(now)) a.interpretation = null
   if (JSON.stringify(previous) !== JSON.stringify(now) || !a.rules.length) parse()
   else {
     const { tender, bid } = split(docs)
@@ -84,8 +87,7 @@ function update(docs) {
   }
   if (replacement && revising.value) {
     revising.value = false
-    if (a.ai.needsReview) step(7)
-    else nextTick(start)
+    step(a.interpretation ? 2 : 1)
   }
 }
 function parse() {
@@ -96,25 +98,109 @@ function parse() {
 if ((!a.rules.length || a.coverageVersion !== 2) && parser) parse()
 const entries = computed(() => matrix(split(a.docs).tender, a.rules, a.config))
 function startAI() {
-  if (a.config.mode !== '全量') a.config.mode = '全量'
-  start()
+  if (a.config.mode !== '全量') {
+    error.value = '请先选择全量模式并确认范围，再合入手动核验结果'
+    return
+  }
+  start(false, true)
 }
 const ignored = computed(() =>
   a.docs.filter((d) => d.kind === '招标文件').flatMap((d) => clean(d.rows).ignored)
 )
 const aiOpen = ref(a.step === 7)
-if (aiOpen.value) a.step = 3
+if (aiOpen.value) a.step = 2
+const ready = computed(() => {
+  const { tender, bid } = split(a.docs)
+  return !!(tender.length && bid.length)
+})
+const locked = computed(() => ['running', 'queued', 'paused'].includes(a.ai.job?.state))
+const selected = computed(() => engine?.select(a.rules, a.config) || [])
+const localState = () => ({ ...a, config: { ...a.config, mode: '全量' }, ai: initialAI() })
+const reportProgress = (t) => (progress.value = t)
+const stopped = () => paused || disposed
+const available = computed(() => {
+  if (a.config.mode !== '全量') return []
+  const rows = new Map(blocks(a.docs).tender.map((r) => [r.id, r]))
+  const active = new Set(selected.value.map((r) => r.id))
+  const blocked = entries.value.filter((x) => x.status === '人工排除')
+  return (a.interpretation?.drafts || []).filter((d) => {
+    const row = rows.get(d.sourceId)
+    if (!row) return false
+    const matches = (r) => r?.file === row.file && r.loc === row.loc
+    return (
+      !blocked.some(
+        (x) => matches(x.row) && (d.quote.includes(x.part) || x.part.includes(d.quote))
+      ) && !a.rules.some((r) => matches(r.source) && !active.has(r.id))
+    )
+  })
+})
+const chosen = computed(() => available.value.filter((d) => d.enabled))
+const invalid = (d) =>
+  !d.name.trim() ||
+  !d.conditions.length ||
+  d.conditions.length > 24 ||
+  d.conditions.some((c) => !c.trim())
+async function interpret() {
+  if (running.value || !ready.value) return
+  running.value = true
+  paused = false
+  error.value = ''
+  progress.value = '正在解读招标要求'
+  try {
+    const result = await extractDrafts(localState(), reportProgress, stopped)
+    if (!stopped())
+      a.interpretation = { ...result, drafts: result.drafts.map((d) => ({ ...d, enabled: true })) }
+  } catch (e) {
+    if (!stopped()) {
+      if (!a.interpretation)
+        a.interpretation = {
+          drafts: [],
+          warning: '本机 AI 提取未完成，可继续使用基础检查项。' + e.message,
+        }
+      else error.value = e.message
+    }
+  } finally {
+    running.value = false
+    progress.value = ''
+    if (!disposed) await props.save()
+  }
+}
 function step(n) {
   if (n === 7) {
     aiOpen.value = true
-    n = 3
+    n = 2
   }
+  if (n > 0 && n <= 2 && !ready.value) {
+    error.value = '请先上传可读取的招标文件和投标文件'
+    a.step = 0
+    return
+  }
+  if (n === 2 && !a.interpretation) n = 1
+  if (n >= 3 && !run.value) return
+  if (n === 1) p.quickAudit = false
   a.step = n
   error.value = ''
   window.scrollTo(0, 0)
+  if (n === 1 && !a.interpretation) interpret()
 }
-async function start(auto = false) {
-  if (running.value) return
+if (!a.interpretation && ready.value && [1, 2].includes(a.step) && !locked.value) {
+  a.step = 1
+  nextTick(() => {
+    if (!disposed) interpret()
+  })
+}
+async function start(auto = false, manual = false) {
+  if (
+    running.value ||
+    locked.value ||
+    (!auto && a.step !== 2) ||
+    (auto && (!p.quickAudit || a.step !== 0))
+  )
+    return
+  if (!auto && !manual && chosen.value.some(invalid)) {
+    error.value = '请返回招标要求解读，补全检查项名称和条件'
+    return
+  }
   revising.value = false
   running.value = true
   paused = false
@@ -122,7 +208,24 @@ async function start(auto = false) {
   error.value = ''
   try {
     await nextTick()
-    let autoAI, summary
+    let autoAI = manual ? undefined : { results: [] },
+      summary
+    if (!auto && !manual && chosen.value.length) {
+      progress.value = '正在核验已选要求'
+      try {
+        autoAI = await verifyDrafts(localState(), chosen.value, reportProgress, stopped)
+        summary =
+          '本机 AI 已核验 ' +
+          autoAI.results.length +
+          ' 项，需人工复核' +
+          (autoAI.failed ? '，另有 ' + autoAI.failed + ' 项未完成' : '')
+      } catch (e) {
+        summary = '本机 AI 未完成，仅展示基础质检结果。' + e.message
+      }
+      if (stopped()) return
+      if (!selected.value.length && !autoAI.results.length)
+        throw Error('所选 AI 要求未能核验，请重试或勾选基础检查项')
+    }
     if (auto) {
       const { tender, bid } = split(a.docs)
       if (!tender.length || !bid.length) throw Error('请上传可读取的招标文件和投标文件')
@@ -160,6 +263,7 @@ async function start(auto = false) {
     a.runs.push(result)
     index.value = a.runs.length - 1
     a.dirty = false
+    p.quickAudit = false
     step(3)
     await props.save()
   } catch (e) {
@@ -238,7 +342,13 @@ function select(i) {
       <button
         v-for="(name, i) in steps"
         :data-guide="i === 5 ? 'report' : null"
-        :disabled="running || !!inputPanel?.busy"
+        :disabled="
+          running ||
+          !!inputPanel?.busy ||
+          (i >= 3 && !run) ||
+          (i === 2 && !a.interpretation) ||
+          (i === 1 && !ready)
+        "
         :class="{ primary: a.step === i }"
         @click="step(i)"
       >
@@ -254,10 +364,10 @@ function select(i) {
     </div>
     <div v-if="error" role="alert" class="panel danger">{{ error }}</div>
     <fieldset :disabled="running || !!inputPanel?.busy">
-      <details v-show="a.step === 3" class="panel" :open="aiOpen">
-        <summary>AI 核验设置与手动复核</summary>
+      <details v-show="a.step === 2" class="panel" :open="aiOpen">
+        <summary>高级选项 · 手动提取与核验</summary>
         <Assistant
-          v-if="a.step === 3 || a.ai.job"
+          v-if="a.step === 2 || a.ai.job"
           :state="a"
           :library="library"
           @run="startAI"
@@ -265,7 +375,7 @@ function select(i) {
         />
       </details>
       <div v-if="a.step === 0 && revising" class="panel">
-        选中原投标文件并替换，保存后将自动复核。<button @click="revising = false">
+        选中原投标文件并替换，替换后请确认范围再复核。<button @click="revising = false">
           改为手动复核
         </button>
       </div>
@@ -277,6 +387,21 @@ function select(i) {
         @update:docs="update"
         @preview="preview"
       />
+      <section v-if="a.step === 1" class="panel">
+        <h3>本机 AI 提取的招标要求</h3>
+
+        <p v-if="a.interpretation?.warning" class="danger">{{ a.interpretation.warning }}</p>
+        <p v-if="a.interpretation?.failed">
+          另有 {{ a.interpretation.failed }} 段未提取成功，请核对下方原文。
+        </p>
+        <template v-if="a.interpretation?.drafts.length"
+          ><p>可修正名称和检查条件，每行填写一项条件。下一步选择检查范围。</p>
+          <DraftScope edit :drafts="a.interpretation.drafts"
+        /></template>
+        <button v-else-if="!running" :disabled="!ready || locked" @click="interpret">
+          重试本机 AI 提取
+        </button>
+      </section>
       <details v-if="a.step === 1 && ignored.length" class="panel">
         <summary>已跳过 {{ ignored.length }} 行页码或分隔符 · 查看原文</summary>
         <button v-for="r in ignored" @click="preview(r)">
@@ -311,40 +436,48 @@ function select(i) {
           规则中心待接入。原版检查使用既有规则，不执行自定义条款。
         </section>
       </template>
-      <div v-if="a.step <= 3" class="bar panel">
+      <section v-if="a.step === 2 && !center" class="panel">
+        <h3>本机 AI 补充检查</h3>
+        <p v-if="a.config.mode !== '全量'">专项和自定义模式仅执行相应的规则，不附加 AI 检查。</p>
+        <template v-else
+          ><p>取消原文对应的基础检查或排除该要求时，同一来源的 AI 检查也会跳过。</p>
+          <DraftScope v-if="available.length" :drafts="available" />
+          <p v-else>当前无可选 AI 检查项。</p></template
+        >
+      </section>
+      <div v-if="a.step <= 2" data-guide="run" class="bar panel">
         <button v-if="a.step > 0" @click="step(a.step - 1)">上一步</button>
-        <span v-if="a.step < 2"
-          ><button @click="step(a.step + 1)">下一步 · {{ steps[a.step + 1] }}</button
-          ><Hint term="下一步"
-        /></span>
-        <span
-          ><button
-            data-guide="run"
-            class="primary"
-            :disabled="['running', 'queued', 'paused'].includes(a.ai.job?.state)"
-            @click="start(true)"
-          >
+        <template v-if="a.step === 0 && p.quickAudit"
+          ><button class="primary" :disabled="!ready || locked" @click="start(true)">
             一键全量质检</button
-          ><Hint term="一键全量质检"
-        /></span>
-        <small>自动调用本机千问，连接失败时继续基础检查</small>
-        <span
-          ><button @click="start()">
-            {{
-              a.task
-                ? '继续检查'
-                : run
-                  ? '重新质检并复核'
-                  : engine
-                    ? '按当前设置检查'
-                    : '运行原版质检'
-            }}</button
-          ><Hint v-if="!a.task && engine" :term="run ? '重新质检并复核' : '按当前设置检查'"
-        /></span>
-        <span>{{ progress }}</span>
+          ><small>自动解读并检查全部适用项</small
+          ><button @click="p.quickAudit = false">切换到常规流程</button></template
+        >
+        <button
+          v-else-if="a.step < 2"
+          class="primary"
+          :disabled="!ready || locked || (a.step === 1 && !a.interpretation)"
+          @click="step(a.step + 1)"
+        >
+          下一步 · {{ steps[a.step + 1] }}
+        </button>
+        <template v-else-if="!center"
+          ><strong>已选 {{ selected.length }} 项规则 · {{ chosen.length }} 项 AI 检查</strong>
+          <button
+            class="primary"
+            :disabled="locked || !ready || (!selected.length && !chosen.length)"
+            @click="start()"
+          >
+            {{ a.task ? '确认范围并继续质检' : '确认范围并开始质检' }}
+          </button></template
+        >
+        <Hint :term="a.step === 0 && p.quickAudit ? '一键全量质检' : a.step < 2 ? '下一步' : '确认范围并开始质检'" />
+        <span role="status">{{ progress }}</span>
       </div>
     </fieldset>
-    <button v-if="running && engine" @click="paused = true">暂停</button>
+    <button v-if="running && engine" @click="paused = true">
+      {{ a.step === 1 ? '停止提取' : '暂停' }}
+    </button>
     <template v-if="a.step >= 3 && a.step < 6 && run">
       <div class="bar panel">
         <select v-model="index">
@@ -418,7 +551,7 @@ function select(i) {
       />
     </template>
     <section v-if="a.step >= 3 && a.step < 6 && !run" class="panel">
-      尚无质检记录，请先导入材料并运行质检。
+      尚无质检记录。<button @click="step(0)">返回文件上传</button>
     </section>
     <Recheck
       v-if="a.step === 6"

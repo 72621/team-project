@@ -132,7 +132,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     throw Error('请提供可读的招标文件和投标材料，未识别的文件不能判定通过。')
   if (engine) {
     const selected = engine.select(rules, config)
-    if (!selected.length) throw Error('请先启用适用规则')
+    if (!selected.length && !plugins.autoAI?.results?.length) throw Error('请先启用适用规则')
     const signature = JSON.stringify([
       docs.map((d) => [d.id, d.kind, d.rows.length]),
       rules,

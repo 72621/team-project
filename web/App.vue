@@ -286,9 +286,10 @@ function templateProject() {
   p.value.audit2 = init(p.value)
   p.value.audit2.step = 2
 }
-function quick() {
+function quick(fast = false) {
   create()
-  form.value.name = '快速质检 ' + new Date().toLocaleString()
+  form.value.quickAudit = fast
+  form.value.name = (fast ? '快速质检 ' : '标书质检 ') + new Date().toLocaleString()
   submitProject()
 }
 function create() {
@@ -522,7 +523,8 @@ function showIssue(project, issue) {
         <div class="row">
           <button data-guide="create" class="primary" @click="create"><Plus />新建质检项目</button
           ><button @click="demo"><CirclePlay />体验示例</button
-          ><button @click="quick"><Upload />快速上传标书</button
+          ><button @click="quick()"><Upload />快速上传标书</button
+          ><button @click="quick(true)">快速质检</button
           ><button v-if="hasTemplates" @click="templateProject"><BookMarked />使用质检模板</button>
         </div>
       </section>

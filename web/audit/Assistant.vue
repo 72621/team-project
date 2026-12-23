@@ -329,7 +329,7 @@ function test() {
         >
           核验已确认条款
         </button>
-        <button :disabled="locked || !ai.results.length" @click="emit('run')">合入全量质检</button>
+        <button :disabled="locked || !ai.results.length" @click="emit('run')">确认范围并合入全量质检</button>
       </header>
       <div v-if="ai.job" class="task">
         <header>
