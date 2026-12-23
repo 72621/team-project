@@ -4,7 +4,7 @@
     <section class="panel metrics-grid">
       <div class="metric-card" v-for="m in metrics" :key="m.label">
         <div class="metric-value" :class="m.tone">{{ m.value }}</div>
-        <div class="metric-label muted">{{ m.label }}</div>
+        <div class="metric-label muted">{{ m.label }}<Hint :term="m.label" /></div>
       </div>
     </section>
 
@@ -15,7 +15,7 @@
         <div class="risk-chips">
           <span v-for="r in riskDist" :key="r.label" class="chip">
             <span class="dot" :style="{ background: r.color }"></span>
-            {{ r.label }} {{ r.count }}
+            {{ r.label }} {{ r.count }}<Hint :term="r.label" />
           </span>
         </div>
       </div>
@@ -101,6 +101,7 @@
 </template>
 
 <script setup>
+import Hint from '../Hint.vue'
 import { computed } from 'vue'
 import { actual, total, rate, pending } from './metrics.js'
 
