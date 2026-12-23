@@ -1,19 +1,22 @@
 import sample from './samples.json' with { type: 'json' }
+import { bandwidthUnits, normalizeRates, boundBefore, compareBound } from './audit/measurement.js'
 const uuid = () => crypto.randomUUID()
 const patterns = sample.topics.map(([key, re]) => [key, new RegExp(re, 'i')])
 const tag = (s) => patterns.find((x) => x[1].test(s))?.[0] || ''
+const units = { ...sample.units, ...bandwidthUnits }
 const quantity = new RegExp(
   '(\\d+(?:\\.\\d+)?)\\s*(' +
-    Object.keys(sample.units)
+    Object.keys(units)
       .sort((a, b) => b.length - a.length)
       .join('|') +
     ')',
   'ig'
 )
 function values(s) {
-  return Array.from(s.normalize('NFKC').matchAll(quantity), (m) => {
-    const [dim, k] = sample.units[m[2].toLowerCase()]
-    return { dim, num: +m[1] * k, text: m[0] }
+  return Array.from(normalizeRates(s.normalize('NFKC')).matchAll(quantity), (m) => {
+    const [dim, k] = units[m[2].toLowerCase()]
+    const op = boundBefore(m.input.slice(Math.max(0, m.index - 16), m.index))
+    return { dim, num: +m[1] * k, text: m[0], op }
   })
 }
 function compare(r, d) {
@@ -24,7 +27,8 @@ function compare(r, d) {
         !/不少于|不低于|不得低于|至少|≥|下限/.test(r.text) &&
         (/故障响应|交付工期|到场时间/.test(r.tag) ||
           /不得超过|不超过|不高于|最多|至多|以内|≤|上限/.test(r.text))
-      return { a, b, bad: upper ? b.num > a.num : b.num < a.num }
+      const verdict = compareBound(b.op, b.num, upper ? null : a.num, upper ? a.num : null)
+      return { a, b, bad: verdict === '负偏离', uncertain: verdict === null }
     }
 }
 function parse(raw, bid = false) {
@@ -138,24 +142,30 @@ function audit(p) {
       )
     let comp = ds.map((x) => ({ x, c: compare(r, x) })).filter((y) => y.c)
     const fail = comp.find((y) => y.c.bad)
+    const uncertain = comp.find((y) => y.c.uncertain)
     if (fail)
       flag(
         r,
         fail.x,
         fatal ? '废标风险' : score ? '最高分档' : '负偏离',
         score ? '中' : '高',
-        '要求 ' + fail.c.a.text + '，应答 ' + fail.c.b.text,
+        '要求 ' +
+          fail.c.a.text +
+          '，应答 ' +
+          (fail.c.b.op === '=' ? '' : fail.c.b.op) +
+          fail.c.b.text,
         score
           ? '对照最高档门槛，按实际具备的条件申报并附证明。'
           : '请核实履约能力，确认可满足后修订承诺，否则按偏离处理。'
       )
     else if (
+      uncertain ||
       (values(r.text).length && !comp.length) ||
       /不满足|无法提供|不支持|不响应|不承诺|待确认|待核定|待补充对应|待商务/.test(d.text)
     )
       flag(
         r,
-        d,
+        uncertain?.x || d,
         fatal ? '废标风险' : score ? '评分点可见性' : '负偏离',
         fatal ? '高' : '中',
         '应答待确认或缺少可比指标',
@@ -229,7 +239,9 @@ async function draft(p, kb, ai, approved) {
     r.source = d?.source || ''
     r.evidence = d?.text || ''
     r.answer = r.evidence || '待补充对应材料并核验。'
-    if (d && compare(r, d)?.bad) r.answer = '待确认履约差距。现有资料记载：' + r.answer
+    const comparison = d && compare(r, d)
+    if (comparison?.bad || comparison?.uncertain)
+      r.answer = '待确认履约差距。现有资料记载：' + r.answer
     if (r.tag === '报价明细')
       r.answer = '报价明细待商务核定。请列明产品规格、数量、单价、税率及服务期。'
   })

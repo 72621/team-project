@@ -1,7 +1,8 @@
 import { clone, init, documentOf, split } from '../audit/run.js'
 import { clauses } from '../audit/parse.js'
 import { invalidate, initialAI } from '../audit/ai.js'
-import { applicableRules, projectRules } from '../audit/coverage.js'
+import { applicableRules, clauseKey, projectRules } from '../audit/coverage.js'
+import { sourceKey } from '../audit/phase3/coverageStats.js'
 import { api } from '../browser.js'
 
 export const roles = ['方案经理', '产品', '网络', '交付', '法务']
@@ -33,27 +34,43 @@ export function prepare(p) {
   return p.audit2
 }
 
+// Keep only decisions bound to documents still present with the same revision.
+function retainDecisions(config, before, after) {
+  const old = new Map(tenderDocs(before).map((d) => [d.id, d]))
+  const retained = tenderDocs(after).filter(
+    (d) => old.has(d.id) && old.get(d.id).revision === d.revision
+  )
+  if (retained.length === old.size) return
+  const { tender } = split(retained)
+  const rows = new Map(tender.map((row) => [sourceKey(row), row.text]))
+  config.extraScores = (config.extraScores || []).filter((x) => rows.get(x.key) === x.source.text)
+  const keys = new Set(tender.flatMap((row) => clauses(row).map((_, i) => clauseKey(row, i))))
+  config.dispositions = Object.fromEntries(
+    Object.entries(config.dispositions || {}).filter(([key]) => keys.has(key))
+  )
+  config.dispositionHistory = (config.dispositionHistory || []).filter((item) => keys.has(item.key))
+}
+
 // Use the same invalidation path for uploaded, generated, restored and edited documents.
 export function changeDocs(p, docs, reason) {
   const a = (p.audit2 ??= init(p))
   if (locked(a)) throw Error('请先结束核验任务再修改文稿')
-  const changed = ids(tenderDocs(a.docs)) !== ids(tenderDocs(docs))
+  const revisions = (files) => JSON.stringify(tenderDocs(files).map((d) => [d.id, d.revision]))
+  const changed = revisions(a.docs) !== revisions(docs)
   if (reason) {
     a.archive ??= []
     a.archive.push({ at: Date.now(), reason, docs: a.docs })
   }
   a.ai ??= initialAI()
   invalidate(a.ai, a.docs, docs)
-  a.docs = docs
   a.task = null
   a.dirty = true
   if (changed) {
     a.step = 0
     a.interpretation = null
-    a.config.extraScores = []
-    a.config.dispositions = {}
-    a.config.dispositionHistory = []
+    retainDecisions(a.config, a.docs, docs)
   }
+  a.docs = docs
   const { tender, bid } = split(docs)
   a.rules =
     changed || !a.rules.length

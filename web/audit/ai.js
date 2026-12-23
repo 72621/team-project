@@ -1,4 +1,5 @@
 import { documentRows } from './clean.js'
+import { scoreKey } from './score.js'
 export async function api(path, data) {
   const response = await fetch(
     '/ai/' + path,
@@ -159,7 +160,13 @@ export function addAI(state, items, scores) {
       ai: { draft, decision: x.decision, review: manual, history: x.history },
     })
     if (!ai.automatic && x.score && !/报价|基准价|价格分/.test(draft.quote)) {
-      const same = scores.find((s) => s.source.file === source.file && s.source.loc === source.loc)
+      const same = scores.find(
+        (s) =>
+          scoreKey(s.source) === scoreKey(source) ||
+          (s.source.file === source.file &&
+            s.source.loc === source.loc &&
+            s.source.docId === source.docId)
+      )
       const candidate = {
         ...x.score,
         name: draft.name,
@@ -177,7 +184,12 @@ export function addAI(state, items, scores) {
       )
         candidate.value = null
       if (!same) scores.push(candidate)
-      else if (same.value == null && same.max === candidate.max && candidate.value != null)
+      else if (
+        !same.needsProof &&
+        same.value == null &&
+        same.max === candidate.max &&
+        candidate.value != null
+      )
         Object.assign(same, candidate)
     }
   }

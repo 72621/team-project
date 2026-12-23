@@ -105,7 +105,7 @@ function value(r, re) {
             .at(-1)
         ).at(-1)
       : null)
-  if (q) return { id: q.dim + q.n, label: q.label, q }
+  if (q) return { id: q.dim + q.op + q.n, label: (q.op === '=' ? '' : q.op) + q.label, q }
   const s = after
     .replace(re, '')
     .replace(/^(?:时间|期限|期|为|是|[:=])+/, '')
@@ -398,13 +398,20 @@ function deviceCheck(ctx) {
           .filter((v) => v.dim === c.dim)
       const a = data(group),
         b = data(proof)
-      const bad = [...a, ...b].some((v) => c.judge(v) === '负偏离')
+      const verdicts = [...a, ...b].map((v) => c.judge(v))
+      const bad = verdicts.includes('负偏离')
       const unsupported = a.some(
         (x) => !b.some((y) => (c.max !== null && c.min === null ? y.n <= x.n : y.n >= x.n))
       )
       emit(
         NEG,
-        bad ? FAIL : !a.length || !b.length ? MISS : unsupported ? ASK : OK,
+        bad
+          ? FAIL
+          : !a.length || !b.length
+            ? MISS
+            : unsupported || verdicts.includes(null)
+              ? ASK
+              : OK,
         '要求 ' +
           c.label +
           '，型号 ' +
@@ -748,13 +755,20 @@ function compareFields(ctx) {
       if (limit) {
         const labels = values.map((v) => (v.q ? limit.judge(v.q) : null))
         const bad = labels.includes('负偏离')
+        const ambiguous = values.some((v) => v.q?.dim === limit.dim && limit.judge(v.q) === null)
         const missing = labels.length < relevant.length || labels.includes(null)
         emit(
           NEG,
-          bad ? FAIL : missing ? MISS : OK,
+          bad ? FAIL : ambiguous ? ASK : missing ? MISS : OK,
           field +
             ' ' +
-            (bad ? '负偏离' : missing ? '缺少同量纲数值' : unique(labels).join('、')) +
+            (bad
+              ? '负偏离'
+              : ambiguous
+                ? '承诺范围不足以判定'
+                : missing
+                  ? '缺少同量纲数值'
+                  : unique(labels).join('、')) +
             '，依据 ' +
             limit.label +
             '，应答 ' +

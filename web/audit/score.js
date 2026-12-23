@@ -1,9 +1,13 @@
+import { bandwidthUnits, normalizeRates, boundBefore, compareBound } from './measurement.js'
+import { conditionText } from './parse.js'
+
 // Scoring and audit share the same unit conversions. Never treat “分钟” as points.
 export const norm = (s) =>
-  String(s ?? '')
-    .normalize('NFKC')
-    .replace(/\s+/g, '')
-    .toLowerCase()
+  normalizeRates(
+    String(s ?? '')
+      .normalize('NFKC')
+      .replace(/\s+/g, '')
+  ).toLowerCase()
 export const readable = (r) =>
   typeof r?.text === 'string' &&
   !!r.text.trim() &&
@@ -26,8 +30,7 @@ const units = {
   kbps: ['带宽', 0.001],
   'gbit/s': ['带宽', 1000],
   'mbit/s': ['带宽', 1],
-  'gb/s': ['带宽', 8000],
-  'mb/s': ['带宽', 8],
+  ...bandwidthUnits,
   g: ['带宽', 1000],
   m: ['带宽', 1],
   gb: ['容量', 1024],
@@ -67,7 +70,8 @@ const amount = new RegExp(
 export function quantities(s) {
   return Array.from(norm(s).matchAll(amount), (m) => {
     const [dim, scale] = units[m[2]]
-    return { dim, n: +m[1] * scale, label: m[0], index: m.index, scale }
+    const op = boundBefore(m.input.slice(Math.max(0, m.index - 12), m.index))
+    return { dim, n: +m[1] * scale, label: m[0], index: m.index, scale, op }
   }).filter((v) => !(v.dim === '月' && /^(?:19|20)\d\d年/.test(v.label)))
 }
 export function constraint(s) {
@@ -110,12 +114,7 @@ export function constraint(s) {
     label: text,
     judge(v) {
       if (v.dim !== a.dim) return null
-      if (
-        (min !== null && (v.n < min || (strictLow && v.n === min))) ||
-        (max !== null && (v.n > max || (strictHigh && v.n === max)))
-      )
-        return '负偏离'
-      return v.n === min || v.n === max ? '无偏离' : '正偏离'
+      return compareBound(v.op, v.n, min, max, strictLow, strictHigh)
     },
   }
 }
@@ -175,6 +174,41 @@ const topics = [
   '资质',
 ]
 const round = (n) => Math.round(n * 1e8) / 1e8
+export const scoreKey = (row) =>
+  JSON.stringify([
+    row.scoreId || '',
+    conditionText(row.chapter || ''),
+    row.headers || [],
+    conditionText(row.text),
+  ])
+
+const missingProof = /未提供|未附|没有|无法提供|缺少|未能提供|待补|拟提供|暂缺|尚无|无合同/
+// A quantity claim and a mention of a contract elsewhere are not a proof set.
+// Only count distinct contract references in the same section as the claim.
+function contractProof(rows, claims, count, acceptance) {
+  const section = (r) => JSON.stringify([r.docId || r.file, r.chapter || ''])
+  const sections = new Set(claims.map(section))
+  const records = new Map()
+  for (const r of rows) {
+    if (!readable(r) || !sections.has(section(r))) continue
+    const text = r.text.normalize('NFKC').trim()
+    if (missingProof.test(text) || /劳动合同|聘用合同|合同模板|合同范本|仅供参考|样例/.test(text))
+      continue
+    const match =
+      text.match(/^([a-z0-9][a-z0-9_/-]*\d)\s*(合同|验收证明)/i) ||
+      text.match(/(?:项目)?合同编号\s*[:：]?\s*([a-z0-9][a-z0-9_/-]*\d)(?![a-z0-9_/-])/i)
+    if (!match) continue
+    const id = match[1].toLowerCase()
+    const record = records.get(id) || {}
+    if (/验收证明/.test(text)) record.acceptance = r
+    else record.contract = r
+    records.set(id, record)
+  }
+  const valid = [...records.values()].filter((x) => x.contract && (!acceptance || x.acceptance))
+  if (records.size !== count || valid.length !== count) return null
+  return valid.flatMap((x) => [x.contract, x.acceptance].filter(Boolean))
+}
+
 export function assess(source, bidRows) {
   const spec = parseLine(source)
   if (!spec) return null
@@ -200,6 +234,7 @@ export function assess(source, bidRows) {
     gap: max === null || value === null ? null : round(max - value),
   })
   const missing = (why) => finish(null, why, '补齐评分依据或请评审人员核定')
+  const unverified = (why) => ({ ...missing(why), needsProof: true })
   if (/报价|价格分|基准价|评标价/.test(text))
     return missing('缺少经核实的其他报价、基准价或完整价格公式，暂无法计算')
   if (max === null) return missing('未明确单项满分，无法确定上限')
@@ -220,17 +255,16 @@ export function assess(source, bidRows) {
   }
   if (/每.*扣|递减|权重|折算|另加|或按/.test(text)) return missing('复合计分公式需人工复核')
   const proof = ['合同', '验收证明', '证书', '检测报告'].filter(
-    (t) => text.includes(t) && /须附|需附|并提供|附上|佐证|证明材料/.test(text)
+    (t) => text.includes(t) && /(?:须|需|应|并|须要)(?:提交|提供|附)|附上|佐证|证明材料/.test(text)
   )
-  if (
-    proof.some(
-      (t) =>
-        !bidRows.some(
-          (r) => readable(r) && norm(r.text).includes(t) && !/未提供|缺少|待补/.test(r.text)
-        )
-    )
-  )
-    return missing('缺少要求的佐证材料')
+  const contracts = proof.includes('合同') && /业绩|案例|项目/.test(text)
+  for (const type of proof) {
+    const related = evidence.filter((r) => r.text.includes(type))
+    if (related.some((r) => missingProof.test(r.text)))
+      return unverified('缺少要求的佐证材料：' + type)
+    if (contracts && ['合同', '验收证明'].includes(type)) continue
+    if (!related.length) return unverified('缺少可关联的佐证材料：' + type)
+  }
   const fragments = evidence.flatMap((r) => {
     const parts = norm(r.text)
       .split(/[,。;|]/)
@@ -241,15 +275,14 @@ export function assess(source, bidRows) {
   if (/或|同时|分别/.test(text) && rate) return missing('多个计分条件需人工核定')
   if (fragments.some((t) => /未提供|没有|无法提供|待确认|待补|拟提供|未具备/.test(t)))
     return missing('数量或证明尚未落实')
-  const counts = [
-    ...new Set(
-      fragments.flatMap((t) =>
-        Array.from(t.matchAll(/(\d+)(?:个|份|人|名|项|套|家|场|次|台)/g), (m) => +m[1])
-      )
-    ),
-  ]
+  const amounts = fragments.flatMap((t) =>
+    Array.from(t.matchAll(/(\d+)(?:个|份|人|名|项|套|家|场|次|台)/g))
+  )
+  const counts = [...new Set(amounts.map((m) => +m[1]))]
   let value
   if (rate || tiers.length) {
+    if (amounts.some((m) => boundBefore(m.input.slice(0, m.index)) !== '='))
+      return missing('应答仅说明数量范围，请核对实际可计分数量')
     if (counts.length !== 1)
       return missing(counts.length ? '存在多个数量，需核对计分对象' : '缺少可核定的数量')
     const n = counts[0]
@@ -273,19 +306,27 @@ export function assess(source, bidRows) {
     const c = constraint(text)
     const vals = c ? fragments.flatMap(quantities).filter((q) => q.dim === c.dim) : []
     const award = text.match(/(?:得|计|加)(\d+(?:\.\d+)?)分(?!钟)/)
-    if (!c || !award || !vals.length || new Set(vals.map((v) => v.n)).size > 1)
+    if (!c || !award || !vals.length || new Set(vals.map((v) => v.op + v.n)).size > 1)
       return missing('未匹配唯一可确定的客观条件')
     const bands = text.split(/[,;。]/).flatMap((part) => {
       const awarded = part.match(/(?:得|计|加)(\d+(?:\.\d+)?)分(?!钟)/)
       const test = constraint(part)
-      return awarded && test && test.dim === c.dim && test.judge(vals[0]) !== '负偏离'
+      return awarded && test && ['正偏离', '无偏离'].includes(test.judge(vals[0]))
         ? [+awarded[1]]
         : []
     })
     if (bands.length) value = Math.max(...bands)
-    else if (c.judge(vals[0]) !== '负偏离' && Array.from(text.matchAll(points)).length === 1)
+    else if (
+      ['正偏离', '无偏离'].includes(c.judge(vals[0])) &&
+      Array.from(text.matchAll(points)).length === 1
+    )
       value = +award[1]
     else return missing('没有适用的明确得分档')
+  }
+  if (contracts && value > 0) {
+    const documents = contractProof(bidRows, evidence, counts[0], proof.includes('验收证明'))
+    if (!documents) return unverified('无法按合同编号逐项核对业绩及佐证材料，请人工复核')
+    for (const row of documents) if (!evidence.includes(row)) evidence.push(row)
   }
   if (value > max || !Number.isFinite(value)) return missing('分档与满分不一致')
   return finish(
@@ -297,10 +338,19 @@ export function assess(source, bidRows) {
   )
 }
 export function score(tenderRows, bidRows) {
-  return tenderRows
-    .filter(readable)
-    .map((row) => assess(row, bidRows))
-    .filter(Boolean)
+  const items = new Map()
+  for (const row of tenderRows.filter(readable)) {
+    const key = scoreKey(row)
+    const previous = items.get(key)
+    if (previous) {
+      previous.sources ??= [previous.source]
+      previous.sources.push(row)
+      continue
+    }
+    const result = assess(row, bidRows)
+    if (result) items.set(key, result)
+  }
+  return [...items.values()]
 }
 // Partial subtotal of computable rows only. No computable rows is different from zero.
 export function total(scores) {

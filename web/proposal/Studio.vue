@@ -89,7 +89,7 @@ const previewId = ref(null)
 function updateTender(doc, replacement) {
   const action = replacement ? '用“' + replacement.name + '”替换' : '移除'
   const impact = a.config.extraScores?.length || Object.keys(a.config.dispositions || {}).length
-    ? '本次补录评分和原文处理记录将重置。'
+    ? '此文件的补录评分和原文处理记录将重置，其他文件的记录保留。'
     : ''
   if (!confirm('确认' + action + '“' + doc.name + '”？智能质检会同步更新。' + impact +
     '如已生成方案，请重新核对需求。历史报告保留。')) return

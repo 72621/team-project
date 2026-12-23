@@ -28,6 +28,11 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
       - name: Install web dependencies
         run: npm --prefix web ci --no-audit --no-fund
       - name: Run browser rule regression tests
@@ -39,4 +44,8 @@ jobs:
           npm --prefix desktop ci --no-audit --no-fund
           npm --prefix desktop run build
       - name: Check Python syntax
-        run: python3 -m py_compile desktop/*.py backend/*.py
+        run: python -m py_compile desktop/*.py backend/*.py
+      - name: Run backend regression tests
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -X utf8 -m unittest backend.test_phase2 backend.test_team backend.test_coverage29
