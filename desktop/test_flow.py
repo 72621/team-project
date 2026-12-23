@@ -28,6 +28,26 @@ class Demo(unittest.TestCase):
         ]:
             self.assertEqual(len(engine.audit(dict(tender=a, bid=b))["issues"]), n)
 
+    def test_bandwidth_commitments(self):
+        for limit, offer, risk in [
+            ("1Gbps", "未达到1Gbps", True),
+            ("1Gbps", "无法达到1Gbps", True),
+            ("1Gbps", "低于1Gbps", True),
+            ("1Gbps", "不超过1Gbps", True),
+            ("1Gbps", "不低于1Gbps", False),
+            ("1Gbps", "200Mb/s", True),
+            ("1Gbps", "200MB/s", False),
+            ("1Gbps", "125MB/s", False),
+            ("1Gbps", "124MB/s", True),
+            ("200MB/s", "1Gbps", True),
+        ]:
+            with self.subTest(limit=limit, offer=offer):
+                result = engine.audit(dict(
+                    tender=f"★ 互联网出口带宽不低于{limit}，否则否决投标。",
+                    bid=f"互联网出口带宽{offer}。",
+                ))
+                self.assertEqual(any(x["category"] == "废标风险" for x in result["issues"]), risk)
+
     def test_isolation(self):
         kb = server.initial()["kb"]
         p = {"tender": "出口带宽至少1Gbps"}

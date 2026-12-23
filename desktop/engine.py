@@ -176,6 +176,10 @@ units = {
     "mbps": ("带宽", 1),
     "gbit/s": ("带宽", 1000),
     "mbit/s": ("带宽", 1),
+    "gb/s": ("带宽", 1000),
+    "mb/s": ("带宽", 1),
+    "kb/s": ("带宽", 0.001),
+    "kbps": ("带宽", 0.001),
     "g": ("带宽", 1000),
     "m": ("带宽", 1),
     "万元": ("金额", 10000),
@@ -185,19 +189,37 @@ for u in ["场", "个", "人", "家", "项", "台", "次", "%", "份", "套", "�
     units[u] = (u, 1)
 
 
+def bound_before(prefix):
+    if re.search(r"(?:并非|不是)(?:不低于|不超过|低于|高于)$", prefix):
+        return "?"
+    if re.search(r"(?:不(?:得|能)?(?:低于|少于|小于)|至少|≥|>=)$", prefix):
+        return ">="
+    if re.search(r"(?:不(?:得|能)?(?:超过|高于|大于)|最多|至多|≤|<=)$", prefix):
+        return "<="
+    if re.search(r"(?:(?:未能?|无法|不能|没有)达到?|不足|低于|少于|小于|<)$", prefix):
+        return "<"
+    if re.search(r"(?:高于|超过|大于|>)$", prefix):
+        return ">"
+    return "="
+
+
 def amounts(s):
     for m in re.finditer(
         r"(\d+(?:\.\d+)?)\s*(" + "|".join(sorted(units, key=len, reverse=True)) + r")",
-        unicodedata.normalize("NFKC", s).lower(),
+        unicodedata.normalize("NFKC", s),
+        re.I,
     ):
-        dim, factor = units[m[2]]
-        yield dim, float(m[1]) * factor, m[0]
+        dim, factor = units[m[2].lower()]
+        if m[2].endswith(("B/s", "Bps")):
+            factor *= 8
+        prefix = re.sub(r"\s+", "", m.string[max(0, m.start() - 16):m.start()])
+        yield dim, float(m[1]) * factor, m[0], bound_before(prefix)
 
 
 def compare(r, d):
     s = r["text"]
-    for dim, n, a in amounts(s):
-        for unit, v, b in amounts(d):
+    for dim, n, a, _ in amounts(s):
+        for unit, v, b, op in amounts(d):
             if unit != dim:
                 continue
             high = r["tag"] in ("故障响应", "交付工期", "到场时间") or bool(
@@ -205,7 +227,18 @@ def compare(r, d):
             )
             if re.search("不少于|不低于|不得低于|至少|≥|下限", s):
                 high = False
-            return a, b, v > n if high else v < n, v, unit
+            # True means a clear violation. Overlapping ranges require review.
+            if op == "?":
+                bad = None
+            elif high and op in (">", ">="):
+                bad = True if v > n or (v == n and op == ">") else None
+            elif not high and op in ("<", "<="):
+                bad = True if v < n or (v == n and op == "<") else None
+            elif op == "=":
+                bad = v > n if high else v < n
+            else:
+                bad = None if (v > n if high else v < n) else False
+            return a, ("" if op == "=" else op) + b, bad, v, unit
     return None
 
 
@@ -242,7 +275,7 @@ def draft(p, kb, ai):
         evidence = d["text"] if d else ""
         c = compare(r, evidence)
         answer = evidence if d else "待补充对应材料并核验。"
-        if c and c[2]:
+        if c and c[2] is not False:
             answer = "待确认履约差距。现有资料记载：" + answer
         if r["tag"] == "报价明细":
             answer = "报价明细待商务核定。请列明产品规格、数量、单价、税率及服务期。"
@@ -303,6 +336,7 @@ def audit(p):
         vals = [(x, compare(r, x["text"])) for x in ds]
         comp = [(x, c) for x, c in vals if c]
         fails = [(x, c) for x, c in comp if c[2]]
+        uncertain = next((x for x, c in comp if c[2] is None), None)
         if fails:
             x, c = fails[0]
             flag(
@@ -315,12 +349,12 @@ def audit(p):
                 if score
                 else "请业务负责人核验履约能力。确认可满足后修订承诺，否则按偏离处理。",
             )
-        elif (list(amounts(r["text"])) and not comp) or re.search(
+        elif uncertain or (list(amounts(r["text"])) and not comp) or re.search(
             "不满足|无法提供|不支持|不响应|不承诺|待确认|待核定|待补充对应|待商务", d["text"]
         ):
             flag(
                 r,
-                d,
+                uncertain or d,
                 "废标风险" if fatal else "评分点可见性" if score else "负偏离",
                 "高" if fatal else "中",
                 "应答待确认或缺少可比指标",

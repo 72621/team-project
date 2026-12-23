@@ -1,5 +1,5 @@
 import { sourceKey } from './phase3/coverageStats.js'
-import { assess } from './score.js'
+import { assess, scoreKey } from './score.js'
 
 export function addStandard(config, row, name, max, reason) {
   if (!row || !name.trim() || !reason.trim() || !Number.isFinite(max) || max <= 0)
@@ -8,14 +8,15 @@ export function addStandard(config, row, name, max, reason) {
   const existing = assess(row, [])
   if (existing?.max != null) throw Error('该行已有分值，不能重复添加。请在模拟评标页复核。')
   const list = (config.extraScores ??= [])
-  if (list.some((x) => x.key === key)) throw Error('此处已补录，请先移除旧项')
+  if (list.some((x) => x.key === key || scoreKey(x.source) === scoreKey(row)))
+    throw Error('此处已补录，请先移除旧项')
   list.push({ key, name: name.trim(), max, reason: reason.trim(), source: row })
 }
 export function includeStandards(config, tender, scores) {
   for (const x of config.extraScores || []) {
     const row = tender.find((r) => sourceKey(r) === x.key && r.text === x.source.text)
     if (!row) continue
-    const prev = scores.find((s) => s.source && sourceKey(s.source) === x.key)
+    const prev = scores.find((s) => s.source && scoreKey(s.source) === scoreKey(row))
     if (prev?.max != null) continue
     const item = {
       name: x.name,

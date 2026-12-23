@@ -144,6 +144,12 @@ export function supplement(entry, field) {
   }
 }
 
+export function clauseKey(row, index) {
+  return row.rowId
+    ? JSON.stringify([sourceKey(row), row.text, index])
+    : JSON.stringify([row.file, row.loc, row.text, index])
+}
+
 export function matrix(tender, rules, config, items) {
   const active = new Set(select(rules, config).map((r) => r.id))
   const byId = new Map(rules.map((r) => [r.id, r]))
@@ -167,9 +173,7 @@ export function matrix(tender, rules, config, items) {
   }
   return tender.flatMap((row) =>
     clauses(row).map(({ part, definitions }, index) => {
-      const key = row.rowId
-        ? JSON.stringify([sourceKey(row), row.text, index])
-        : JSON.stringify([row.file, row.loc, row.text, index])
+      const key = clauseKey(row, index)
       const decision = config.dispositions?.[key]
       const links = definitions.map((d) => byId.get(d.id)).filter(Boolean)
       if (decision?.ruleId && byId.has(decision.ruleId)) links.push(byId.get(decision.ruleId))

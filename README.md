@@ -70,4 +70,4 @@ uv pip install -r requirements.txt --extra-index-url https://abetlen.github.io/l
 
 ## 检查与数据边界
 
-向 `main` 发起 Pull Request 或推送主分支会触发 GitHub Actions，运行网页版规则测试、两个前端构建和 Python 语法检查。桌面端涉及权重的功能测试需在本机运行。不要将模型、真实标书、客户资料、数据库、运行环境、密钥或打包文件提交到仓库。
+向 `main` 发起 Pull Request 或推送主分支会触发 GitHub Actions，运行网页版规则测试、两个前端构建、Python 语法检查和后端回归测试。桌面端涉及权重的功能测试需在本机运行。不要将模型、真实标书、客户资料、数据库、运行环境、密钥或打包文件提交到仓库。

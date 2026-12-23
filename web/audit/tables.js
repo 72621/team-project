@@ -187,7 +187,7 @@ export function tables(project, run) {
     ],
     ...scores.map((x) => [
       x.name,
-      line(x.source),
+      (x.sources || [x.source]).map(line).join('；'),
       x.max,
       x.value,
       x.range,
