@@ -13,7 +13,9 @@ for (const asset of [
   'tesseract.js/dist/worker.min.js',
   'tesseract.js-core/tesseract-core-lstm.wasm.js',
   'tesseract.js-core/tesseract-core-simd-lstm.wasm.js',
-  ...['chi_sim', 'eng'].map(lang => `@tesseract.js-data/${lang}/4.0.0_best_int/${lang}.traineddata.gz`),
+  ...['chi_sim', 'eng'].map(
+    (lang) => `@tesseract.js-data/${lang}/4.0.0_best_int/${lang}.traineddata.gz`
+  ),
 ]) {
   copyFileSync(path('node_modules/' + asset), path('public/ocr/' + asset.split('/').pop()))
 }
