@@ -1,3 +1,4 @@
+import { documentRows } from './clean.js'
 import { addAI } from './ai.js'
 import { matrix } from './coverage.js'
 import { pending } from './metrics.js'
@@ -59,7 +60,8 @@ function legacyRule(source, i) {
 export function split(docs) {
   const tender = [],
     bid = []
-  for (const d of docs) for (const r of d.rows) (d.kind === '招标文件' ? tender : bid).push(r)
+  for (const d of docs)
+    for (const r of documentRows(d)) (d.kind === '招标文件' ? tender : bid).push(r)
   return { tender, bid }
 }
 export async function basic(tender, bid) {
@@ -169,7 +171,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     items = clone(task.items)
   } else items = await basic(tender, bid)
   if (scorer) scores = await scorer.score(tender, bid)
-  addAI(state, items, scores)
+  addAI(plugins.autoAI ? { ...state, ai: plugins.autoAI } : state, items, scores)
   if (gaps.length) {
     for (const i of items)
       if (i.status === '符合要求') {
@@ -205,6 +207,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     diff.fixed = []
   }
   const duration = (performance.now() - start) / 1000 + carried
+  const ai = plugins.autoAI || state.ai
   const run = clone({
     items,
     scores,
@@ -212,8 +215,8 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     coverage: matrix(tender, rules, config, items),
     diff,
     rules: [...rules, ...items.filter((i) => i.ai).map((i) => i.rule)],
-    ai: items.some((i) => i.ai)
-      ? { mode: state.ai.job.mode, stats: state.ai.job.stats, history: state.ai.history }
+    ai: items.some((i) => i.ai || i.aiSupport)
+      ? { mode: ai.job.mode, stats: ai.job.stats, history: ai.history || [] }
       : null,
     config,
     date: Date.now(),
