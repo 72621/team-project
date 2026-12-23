@@ -1,5 +1,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import Coverage from './Coverage.vue'
+import { matrix, projectRules, applicableRules } from './coverage.js'
 import BasicInput from './BasicInput.vue'
 import Evidence from './Evidence.vue'
 import Grading from './Grading.vue'
@@ -68,27 +70,22 @@ function update(docs) {
   a.docs = docs
   const now = docs.filter((d) => d.kind === '招标文件').map((d) => d.id)
   if (JSON.stringify(previous) !== JSON.stringify(now) || !a.rules.length) parse()
+  else {
+    const { tender, bid } = split(docs)
+    a.rules = applicableRules(tender, a.rules, bid)
+  }
   if (replacement && revising.value) {
     revising.value = false
     nextTick(start)
   }
 }
 function parse() {
-  const { tender } = split(a.docs)
-  const keep = a.rules.filter((r) => r.origin !== '招标')
-  const extracted = (parser?.extract(tender) || []).map((r) => {
-    const old = a.rules.find(
-      (x) =>
-        x.origin === '招标' &&
-        x.source?.file === r.source?.file &&
-        x.source?.loc === r.source?.loc &&
-        x.source?.text === r.source?.text
-    )
-    return old && r.conflict === old.conflict ? { ...old, source: r.source, sources: r.sources } : r
-  })
-  a.rules = [...extracted, ...(keep.length ? keep : parser?.builtins() || [])]
+  const { tender, bid } = split(a.docs)
+  a.rules = projectRules(tender, a.rules, bid)
+  a.coverageVersion = 1
 }
-if (!a.rules.length && parser) parse()
+if ((!a.rules.length || !a.coverageVersion) && parser) parse()
+const entries = computed(() => matrix(split(a.docs).tender, a.rules, a.config))
 function step(n) {
   a.step = n
   error.value = ''
@@ -206,29 +203,17 @@ function select(i) {
         </button>
       </div>
       <Input v-show="a.step === 0" :docs="a.docs" @update:docs="update" @preview="preview" />
-      <section v-if="a.step === 1" class="panel">
-        <div class="bar">
-          <h3>招标原文与审查依据</h3>
-          <button v-if="parser" @click="parse">重新提取</button>
-        </div>
-        <p v-if="parser">
-          {{ a.rules.filter((r) => r.origin === '招标').length }} 条招标规则 ·
-          请在重点审查中核对、编辑并确认澄清差异。
-        </p>
-        <p v-if="!parser" class="muted">当前为提取正文。项目规则编辑将在解析模块合入后开放。</p>
-        <div class="scroll">
-          <table>
-            <tbody>
-              <tr v-for="r in split(a.docs).tender">
-                <td>{{ r.file }} · {{ r.loc }}</td>
-                <td>{{ r.text }}</td>
-                <td><button @click="preview(r)">定位</button></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!split(a.docs).tender.length">请先上传招标文件</p>
-      </section>
+      <Coverage
+        v-if="a.step === 1"
+        :entries="entries"
+        :config="a.config"
+        :rules="a.rules"
+        @reparse="parse"
+        @preview="preview"
+      />
+      <p v-if="a.step === 2 && entries.some((x) => x.status === '未识别')" class="danger">
+        存在未识别的招标条件，请在招标解析中人工处理。
+      </p>
       <template v-if="a.step === 2">
         <button v-if="Rules" @click="center = !center">
           {{ center ? '返回设置' : '规则中心' }}
@@ -270,6 +255,12 @@ function select(i) {
         ><button @click="download('excel')">Excel</button
         ><button @click="download('pdf')">打印 / PDF</button>
       </div>
+      <Coverage
+        v-if="a.step === 5 && run.coverage"
+        :entries="run.coverage"
+        readonly
+        @preview="preview"
+      />
       <Grading
         v-if="a.step === 4"
         :key="index"

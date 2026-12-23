@@ -25,6 +25,16 @@ export function tables(project, run) {
   s('基本信息', [['字段', '值', '字段', '值'], ...base])
 
   const fc = run.files.map((f) => [f.name, f.kind, f.count, esc((f.warnings || []).join('；'))])
+  if (run.coverage?.length) {
+    fc.push(['招标位置', '原文条件', '规则 / 状态', '投标证据或排除原因'])
+    for (const x of run.coverage)
+      fc.push([
+        x.row.file + ' · ' + x.row.loc,
+        x.part,
+        x.names.join('、') + ' / ' + x.status,
+        x.reason || x.evidence.join('；'),
+      ])
+  }
   s('文件覆盖', [['文件', '类别', '行数', '警告'], ...fc])
 
   const items = run.items || []

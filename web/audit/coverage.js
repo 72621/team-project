@@ -1,0 +1,207 @@
+import { builtins, clauses, extract, custom } from './parse.js'
+import { select } from './engine.js'
+
+// Positive evidence is required for a project-specific default. Manually enabled
+// rules, library rules and user edits retain their own execution settings.
+const triggers = [
+  [/固定格式/, /固定格式|模板|按.*格式|范本/],
+  [/资格审查/, /资格审查|投标人资格/],
+  [/企业资格/, /企业资质|营业执照|企业资格/],
+  [/财务/, /财务|审计报告/],
+  [/企业信誉/, /信誉|信用|失信/],
+  [/信誉查询/, /信用中国|信誉查询|查询时间/],
+  [/网页显示/, /网页显示|网页日期/],
+  [/PDF打印/, /打印时间|打印日期/],
+  [/查询报告/, /报告生成|生成日期/],
+  [/工期/, /工期|交付|完工|交货期/],
+  [/质保期/, /质保|保修/],
+  [/服务期限/, /服务期/],
+  [/付款/, /付款|支付/],
+  [/投标文件时间/, /投标截止|开标时间|落款日期/],
+  [/商务要求/, /商务|工期|交付|付款|质保|保修|合同|服务期/],
+  [/评标|评分|最高分档/, /\d+分(?!钟|贝)/],
+  [/逐点响应/, /逐点|逐条|偏离表/],
+  [/一级标题/, /一级标题|章节标题/],
+  [/证明材料/, /证明材料|须提供.*证明/],
+  [/项目经理职称/, /项目经理.*职称/],
+  [/项目经理/, /项目经理|项目负责人/],
+  [/人员数量/, /人员数量|专业人员|配备.*人/],
+  [/证书有效期/, /证书.*有效|有效.*证书/],
+  [/人员|证书/, /人员.*证书|资格证|执业证/],
+  [/设备品牌/, /品牌|型号/],
+  [/设备数量/, /设备数量|设备共/],
+  [/检测报告型号/, /检测报告.*型号|型号.*检测报告/],
+  [/检测报告参数/, /检测报告.*参数|参数.*检测报告/],
+  [/检测报告/, /检测报告|检验报告/],
+  [/技术参数|技术应答/, /技术参数|带宽|时延|功耗|吞吐量|延迟|内存/],
+  [/质量保证/, /质量保证|质量保障/],
+  [/针对性/, /项目名称|针对本项目/],
+]
+export function projectRules(tender, previous = [], bid = []) {
+  const old = new Map(previous.map((r) => [r.id, r]))
+  const extracted = extract(tender).map((r) => {
+    const prior = old.get(r.id)
+    if (!prior) return r
+    if (prior.conflict !== r.conflict) {
+      if (!(prior.version > 1 || prior.manual)) return r
+      return {
+        ...prior,
+        source: r.source,
+        sources: r.sources,
+        enabled: false,
+        confirmed: false,
+        conflict: r.conflict || '澄清依据已变化，请重新确认',
+      }
+    }
+    return {
+      ...prior,
+      source: r.source,
+      sources: r.sources,
+      reference: prior.version > 1 ? prior.reference : r.reference,
+    }
+  })
+  // Re-segmentation can retire an edited ID. Keep the previous decision
+  // available for review without silently executing it on different text.
+  const ids = new Set(extracted.map((r) => r.id))
+  const retired = previous
+    .filter(
+      (r) =>
+        r.origin === '招标' &&
+        !ids.has(r.id) &&
+        (r.version > 1 || r.manual || r.confirmed || r.retired)
+    )
+    .map((r) => ({
+      ...r,
+      retired: true,
+      enabled: false,
+      confirmed: false,
+      conflict: '原审查条件已变化，请重新核对',
+    }))
+  const kept = previous
+    .filter((r) => r.origin !== '招标')
+    .map((r) => {
+      if (
+        !r.supplement ||
+        tender.some(
+          (row) =>
+            row.file === r.source.file && row.loc === r.source.loc && row.text === r.source.text
+        )
+      )
+        return r
+      return { ...r, enabled: false, confirmed: false, conflict: '补录条件来源已变化，请重新核对' }
+    })
+  return applicableRules(
+    tender,
+    [...extracted, ...retired, ...(previous.length ? kept : builtins())],
+    bid
+  )
+}
+export function applicableRules(tender, rules, bid) {
+  const text = tender.map((r) => r.text.normalize('NFKC').replace(/\s+/g, '')).join('\n')
+  const offers = bid.map((r) => r.text.normalize('NFKC').replace(/\s+/g, ''))
+  return rules.map((r) => {
+    if (
+      r.origin !== '内置' ||
+      !r.id.startsWith('builtin-') ||
+      r.manual ||
+      r.version > 1 ||
+      r.standard !== r.name ||
+      (!r.enabled && !r.applicability)
+    )
+      return r
+    const pattern = triggers.find(([name]) => name.test(r.name))?.[1]
+    const applicable = r.category === '文字' || !!pattern?.test(text)
+    const cross = /一致性/.test(r.name)
+    const repeated = cross && pattern && offers.filter((line) => pattern.test(line)).length >= 2
+    const optional = cross && !repeated && !/一致|跨册|口径/.test(text)
+    const enabled = applicable && !optional
+    return {
+      ...r,
+      enabled,
+      applicability: enabled
+        ? r.category === '文字'
+          ? '通用文字检查'
+          : '招标原文已命中'
+        : applicable
+          ? '未发现多处承诺，可手动启用'
+          : '未找到招标依据，可手动启用',
+    }
+  })
+}
+
+export function supplement(entry, field) {
+  const { part, row } = entry
+  const name = field.trim()
+  if (!name) throw Error('请指定检查字段')
+  return {
+    ...custom(part),
+    name,
+    fields: name,
+    category: '技术',
+    source: row,
+    reference: row.file + ' · ' + row.loc,
+    enabled: true,
+    supplement: true,
+  }
+}
+
+export function matrix(tender, rules, config, items) {
+  const active = new Set(select(rules, config).map((r) => r.id))
+  const byId = new Map(rules.map((r) => [r.id, r]))
+  const results = new Map()
+  const conflicts = new Map()
+  const sourceKey = (row) => JSON.stringify([row.file, row.loc, row.text])
+  for (const item of items || []) {
+    const id = item.rule.id
+    if (!results.has(id)) results.set(id, [])
+    results.get(id).push(item)
+    if (item.rule.origin === '内置' && item.rule.source && item.status === '不符合要求') {
+      const key = sourceKey(item.rule.source)
+      if (!conflicts.has(key)) conflicts.set(key, [])
+      conflicts.get(key).push(item)
+    }
+  }
+  return tender.flatMap((row) =>
+    clauses(row).map(({ part, definitions }, index) => {
+      const key = JSON.stringify([row.file, row.loc, row.text, index])
+      const decision = config.dispositions?.[key]
+      const links = definitions.map((d) => byId.get(d.id)).filter(Boolean)
+      if (decision?.ruleId && byId.has(decision.ruleId)) links.push(byId.get(decision.ruleId))
+      const enabled = links.filter((r) => active.has(r.id))
+      const hits = enabled.flatMap((r) => results.get(r.id) || [])
+      // A bound cross-volume conflict must not leave the source row green.
+      // For a compound row the engine binds the entire row, not a particular part.
+      const related = conflicts.get(sourceKey(row)) || []
+      const direct = part === row.text ? related : []
+      hits.push(...direct)
+      const excluded = !links.length && decision?.reason
+      const complete =
+        enabled.length > 0 && enabled.length === links.length && links.length >= definitions.length
+      let status = '待核实'
+      if (excluded) status = '人工排除'
+      else if (!links.length) status = '未识别'
+      else if (hits.some((i) => i.status === '不符合要求')) status = '不符合要求'
+      else if (links.some((r) => r.conflict && !r.confirmed)) status = '澄清待确认'
+      else if (!complete) status = '未全部启用'
+      else if (!items) status = '已配置'
+      else if (enabled.every((r) => results.get(r.id)?.every((i) => i.status === '符合要求')))
+        status = related.length ? '待核实' : '符合要求'
+      return {
+        key,
+        row,
+        part,
+        status,
+        reason: excluded || (related.length && !direct.length ? '同一原文有其他检查异常' : ''),
+        names: [...links.map((r) => r.name), ...direct.map((i) => i.rule.name)],
+        evidence: [
+          ...new Set(
+            hits
+              .flatMap((i) => i.evidence || [])
+              .filter((r) => r.kind !== '招标文件')
+              .map((r) => r.file + ' · ' + r.loc)
+          ),
+        ],
+      }
+    })
+  )
+}

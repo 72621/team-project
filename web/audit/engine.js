@@ -32,7 +32,9 @@ const context = (r) => norm([r.file, r.kind, r.chapter, r.text].join(' '))
 const unique = (a) => [...new Set(a.filter(Boolean))]
 const table = [
   ['质保期', /质保|保修|免费维护/],
-  ['响应时间', /响应时|故障响应|内响应|报障/],
+  ['响应时间', /响应时|故障响应|内响应|报障响应/],
+  ['恢复时间', /故障恢复|恢复时间|恢复时限|故障修复|修复时限|修复时间|内恢复/],
+  ['到场时间', /到场时间|到场时限|内到场/],
   ['交付期', /工期|交货期|交付|完工/],
   ['服务期限', /服务期|服务期限/],
   ['带宽', /带宽|吞吐量/],
@@ -794,7 +796,8 @@ export function check(rule, bidRows, tenderRows = []) {
         tender = tenderRows.filter(readable)
       const ctx = { rule, s, rows, tender, standard, emit, scopes }
       const n = norm(rule.name)
-      if (/财务|审计报告/.test(s) && rule.category !== '评分') {
+      if (rule.supplement) compareFields(ctx)
+      else if (/财务|审计报告/.test(s) && rule.category !== '评分') {
         const required = unique(standard.match(/(?:19|20)\d\d/g) || [])
         const docs = rows.filter((r) => /财务|审计报告/.test(context(r)))
         const years = unique(

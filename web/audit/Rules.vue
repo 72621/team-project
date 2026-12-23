@@ -93,6 +93,7 @@ function toggle(r) {
     return
   }
   r.enabled = !r.enabled
+  if (r.origin !== '自定义') r.manual = true
 }
 function merge(r, other) {
   if (!window.confirm('合并两条审查要求并保留全部来源？合并后须重新确认。')) return
@@ -218,7 +219,10 @@ function restore(r, item) {
             :aria-label="r.name"
             @change="toggle(r)"
           />
-          <b>{{ r.name }}</b><span>{{ r.priority }}</span
+          <b>{{ r.name }}</b><small v-if="r.applicability">{{
+            r.manual || r.version > 1 ? '人工配置' : r.applicability
+          }}</small
+          ><span>{{ r.priority }}</span
           ><small>{{ r.owner || r.origin }} · v{{ r.version || 1 }}</small>
           <button v-if="!center || library.includes(r)" @click="edit(r)">编辑</button>
           <button @click="edit(r, true)">复制</button>

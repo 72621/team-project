@@ -9,14 +9,22 @@ const topics = [
   ['废标及否决', '资格', /废标|否决|无效投标|投标无效|实质性|★/],
   ['财务报告', '资格', /财务|审计报告|资产负债表/],
   ['企业信誉查询', '资格', /信誉|信用|失信|查询时间|打印日期|报告生成时间/],
-  ['商务要求', '商务', /商务|工期|付款|报价|合同|服务期限|交付|履约/],
-  ['技术参数及设备', '技术', /设备|技术|参数|型号|带宽|吞吐量/],
+  ['商务要求', '商务', /商务|工期|付款|报价|合同|服务期限|交付|交货期|完工|培训|履约/],
+  [
+    '技术参数及设备',
+    '技术',
+    /设备|技术|参数|型号|带宽|吞吐量|时延|延迟|功耗|可用率|日志留存|IPv6|IPv4/i,
+  ],
   ['项目经理资格', '人员', /项目经理|项目负责人/],
   ['项目人员证书', '人员', /人员|职称|社保|工程师|执业资格/],
   ['设备检测报告', '技术', /检测报告|检验报告|测试报告/],
   ['固定格式及模板', '资格', /格式|模板|范本|样式/],
-  ['评标办法与评分表', '评分', /评标|评分|满分|得分|加分|最高档|\d+分(?!钟)/],
-  ['质量保证及售后', '商务', /质保|保修|质量保证|售后|维护期|响应时间/],
+  ['评标办法与评分表', '评分', /评标|评分|满分|得分|加分|最高档|最高分档|\d+分(?!钟|贝)/],
+  [
+    '质量保证及售后',
+    '商务',
+    /质保|保修|质量保证|售后|维护期|响应时间|故障响应|响应时限|故障恢复|恢复时间|修复时限|到场时间/,
+  ],
   ['必备证明材料', '资格', /(须|应|必须|务必|需).*(提供|提交|附|出具)|证明材料/],
   [
     '章节及一级标题',
@@ -51,14 +59,12 @@ function rule(name, category, origin) {
 }
 export function builtins() {
   return defaults.flatMap((group, i) =>
-    group
-      .split(' ')
-      .map((name) => ({
-        ...rule(name, categories[i], '内置'),
-        id: 'builtin-' + name,
-        enabled: true,
-        priority: i === 0 ? '必查' : '重点',
-      }))
+    group.split(' ').map((name) => ({
+      ...rule(name, categories[i], '内置'),
+      id: 'builtin-' + name,
+      enabled: true,
+      priority: i === 0 ? '必查' : '重点',
+    }))
   )
 }
 export const presets = [
@@ -78,29 +84,99 @@ const normalize = (s) =>
     .replace(/\s+/g, '')
     .replace(/[。；;]+$/, '')
 const clarification = (r) => /澄清|补遗|更正|变更公告/.test(normalize(r.file + r.chapter + r.text))
+
+const metrics = [
+  ['故障响应时间', /故障响应|响应时间|响应时限|内响应|报障响应/],
+  ['故障恢复时间', /故障恢复|恢复时间|恢复时限|故障修复|修复时限|修复时间|内恢复/],
+  ['到场时间', /到场时间|到场时限|内到场/],
+]
+const scoreLine = /评标|评分|满分|得分|加分|最高档|最高分档|\d+分(?!钟|贝)/
+const relation = /^(?:否则|如未|未满足|不满足|未达到|未提供|不符合|视为|若未|不予|按废标|作废标)/
+function fragments(raw) {
+  const parts = []
+  for (const sentence of raw.split(/[；;。\n]+/)) {
+    if (
+      parts.length &&
+      scoreLine.test(normalize(parts.at(-1))) &&
+      /^(?:满|每|达到|不足|超过|\d+个)/.test(normalize(sentence)) &&
+      scoreLine.test(normalize(sentence))
+    ) {
+      parts[parts.length - 1] += '；' + sentence
+      continue
+    }
+    if (!sentence.trim()) continue
+    // Keep tiers, ranges, conditional consequences and shared qualifiers together.
+    const chunks = scoreLine.test(normalize(sentence))
+      ? [sentence]
+      : sentence.split(/(?<=[，,])|(?=并且|以及|同时|(?<!并)且|(?<!以)及|和|、)/)
+    let current = ''
+    for (const token of chunks) {
+      const next = token.replace(/^(?:并且|以及|同时|且|及|和|、)/, '').trim()
+      const independent =
+        /^(?:[★*]?\s*)?(?:\d+(?:分钟|小时)内(?:响应|恢复|到场)|故障|响应|恢复|修复|到场|交付|工期|质保|保修|服务期|设备|带宽|功耗|时延|须|必须|不得|应当|需提供|项目经理|技术参数|证书|付款)/.test(
+          next
+        )
+      if (
+        (independent ||
+          (!relation.test(next) && /须|不得|应当|至少|不超过|不少于|≥|≤/.test(next))) &&
+        /\d|必须|不得|须|应提供/.test(current.normalize('NFKC').replace(/^\s*\d+[.、]\s*/, ''))
+      ) {
+        parts.push(current.replace(/[，,]$/, '').trim())
+        current = next
+      } else current += token
+    }
+    if (relation.test(current.trim()) && parts.length) parts[parts.length - 1] += '；' + current
+    else if (current.trim()) parts.push(current.trim())
+  }
+  return parts.length < 2 ? [raw] : parts
+}
+export function clauses(row) {
+  return fragments(row.text).map((part, index) => {
+    const text = normalize(part)
+    const found = metrics.filter(([, pattern]) => pattern.test(text))
+    let matches = topics.filter(([, , pattern]) => pattern.test(text))
+    if (found.length && !scoreLine.test(text)) {
+      matches = found.map(([name]) => [name, '商务'])
+    } else if (scoreLine.test(text)) {
+      matches = matches.filter(([name]) => name === '评标办法与评分表' || name === '废标及否决')
+    }
+    const definitions = matches.map(([name, category]) => ({
+      name,
+      category,
+      id:
+        'tender-' +
+        name +
+        '-' +
+        normalize(row.text) +
+        (part === row.text ? '' : '/' + index + '-' + text),
+    }))
+    return { part, definitions }
+  })
+}
 export function extract(rows) {
   const unique = new Map()
   for (const row of rows) {
-    const text = normalize(row.text)
-    for (const [name, category, pattern] of topics) {
-      if (!pattern.test(text)) continue
-      const id = 'tender-' + name + '-' + text
-      if (unique.has(id)) {
-        unique.get(id).sources.push(row)
-        continue
+    for (const { part, definitions } of clauses(row)) {
+      for (const { id, name, category } of definitions) {
+        if (unique.has(id)) {
+          unique.get(id).sources.push(row)
+          continue
+        }
+        unique.set(id, {
+          ...rule(name, category, '招标'),
+          id,
+          source: row,
+          sources: [row],
+          reference: row.file + ' · ' + row.loc,
+          standard: part,
+          fields: name,
+          priority:
+            /资格|必备|废标|财务/.test(name) || /★|必须|不得|否决|投标无效/.test(row.text)
+              ? '必查'
+              : '重点',
+          enabled: true,
+        })
       }
-      unique.set(id, {
-        ...rule(name, category, '招标'),
-        id,
-        source: row,
-        sources: [row],
-        reference: row.file + ' · ' + row.loc,
-        standard: row.text,
-        fields: name,
-        priority:
-          /资格|必备|废标|财务/.test(name) || /★|必须|不得/.test(row.text) ? '必查' : '重点',
-        enabled: true,
-      })
     }
   }
   const result = [...unique.values()]
