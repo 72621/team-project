@@ -108,3 +108,192 @@ export function demoProject(docs = minimalDemo()) {
   p.audit2 = { ...init({}), docs, rules: projectRules(tender, [], bid) }
   return p
 }
+
+const scoreIds = [
+  'campus',
+  'drill',
+  'patent',
+  'site',
+  'backup',
+  'migration',
+  'duty',
+  'privacy',
+  'plan',
+  'price',
+]
+export const demoSeed = 290621
+export const demoDate = '2026-06-30'
+
+export function demoBundle(version = 1) {
+  if (![1, 2, 3].includes(version)) throw RangeError('仅支持 V1–V3')
+  const rev = 'V' + version
+  const first = version === 1,
+    last = version === 3
+  const count = version + 2
+  const [notice, params, rubric] = minimalDemo()
+  const spec = document('notice', notice.name, tender, 'T1', [
+    [
+      '项目名称：' + name,
+      ...notice.rows.slice(0, 2).map((r) => r.text),
+      '到场时间不得超过2小时，否则否决投标。',
+      '日志留存至少180天，否则否决投标。',
+      '设备数量至少20台，否则否决投标。',
+      '可用率至少99%，否则否决投标。',
+    ],
+    [
+      notice.rows[2].text,
+      ...['工期', '质保期', '服务期限', '付款条件', '品牌', '型号', '项目编号'].map(
+        (k) => k + '须跨册一致。'
+      ),
+    ],
+  ])
+  const sheet = document('params', params.name, tender, 'T1', [
+    [params.rows[0].text, '时延不超过20毫秒。', '功耗不超过80W。'],
+  ])
+  const criteria = document('rubric', rubric.name, tender, 'T1', [
+    [
+      performance,
+      '演练：每场得1分，封顶3分。',
+      '发明专利：每项得1分，封顶2分。',
+      '驻点：每个得1分，封顶2分。',
+      ...['备份策略', '迁移计划', '值班制度', '隐私指引'].map(
+        (k) => k + '：内容完整得2分，满分2分，评委主观评价0至2分。'
+      ),
+      '实施方案：评委主观评价0至8分，满分8分。',
+      '报价：按其他有效报价确定基准价，满分30分。',
+    ],
+  ])
+  criteria.rows.forEach((r, i) => {
+    r.scoreId = 'yh/' + scoreIds[i]
+  })
+  const assets = []
+  const cited = []
+  for (let i = 1; i <= 5; i++) {
+    const contractId = 'YH-' + (demoSeed + i)
+    const amount = 100 + i * 10,
+      accepted = '2025-0' + i + '-10'
+    const lines = [contractId + ' 合同 ' + company + ' ' + type + ' ' + amount + '万元']
+    if (i < 5 || last) lines.push(contractId + ' 验收证明 ' + accepted)
+    const file = document('asset-' + i, contractId + '.pdf', '商务文件', rev, [lines])
+    assets.push({
+      contractId,
+      company,
+      type,
+      amount,
+      accepted,
+      contract: file.rows[0],
+      acceptance: file.rows[1] ?? null,
+      document: file,
+    })
+    if (i <= count) cited.push(...lines)
+  }
+  const shared = ['工期30天', '质保期3年', '服务期限5年', '付款条件50%', '品牌：澄屿', '型号：CY80']
+  const tech = document('tech', '技术册.pdf', '技术文件', rev, [
+    [
+      '服务参数表（上）',
+      '故障响应时间' + (first ? 60 : 30) + '分钟，故障恢复时间' + (last ? 4 : 8) + '小时。',
+      '备用链路带宽' + (last ? 500 : 200) + 'Mbps，主链路带宽' + (first ? 800 : 1000) + 'Mbps。',
+      '时延' + (first ? 40 : 20) + '毫秒',
+      '功耗' + (last ? 80 : 110) + 'W',
+      '到场时间' + (first ? 3 : 2) + '小时',
+    ],
+    [
+      '服务参数表（续）',
+      '日志留存' + (first ? 90 : 180) + '天',
+      '设备数量' + (last ? 20 : 12) + '台',
+      '可用率' + (last ? 99 : 96) + '%',
+      ...(last
+        ? shared
+        : first
+          ? ['工期45天', '质保期1年', '服务期限2年', '付款条件70%', '品牌：雨湾', '型号：CY30']
+          : [...shared.slice(0, 3), '付款条件70%', '品牌：雨湾', '型号：CY30']),
+      '项目编号：' + (version === 2 ? 'YH-92' : 'YH-29'),
+    ],
+    [],
+  ])
+  const docs = [
+    spec,
+    document('amend', '澄清公告.pdf', tender, 'T1', [
+      ['云海市云帆学园 · 补充说明', '本次材料以北京时间为准，金额单位为人民币。'],
+    ]),
+    sheet,
+    criteria,
+    tech,
+    document('biz', '商务册.docx', '商务文件', rev, [
+      [
+        '项目名称：' + name,
+        '项目编号：YH-29',
+        '投标人：' + company,
+        ...shared,
+        '企业业绩' + count + '个，详见随附材料。',
+        ...cited,
+        '演练' + (first ? 1 : 3) + '场',
+        '发明专利' + (last ? 2 : 1) + '项',
+        '驻点' + (last ? 2 : 1) + '个',
+        '实施方案：按教学楼分区切换，每晚保留回退窗口。',
+        ...(!first ? ['备份策略：每日异地备份', '迁移计划：周末分批切换'] : []),
+        ...(last ? ['值班制度：全天轮班', '隐私指引：最小授权'] : []),
+        first ? '联系人待填写' : '联系人：汐禾',
+        '服务' + (first ? '保正' : '保证') + '书',
+        first ? '进行进行回访' : '进行回访',
+        last ? '校区清单附后' : '校区清单请删除',
+        last ? '投标说明' : '投彪说明',
+      ],
+    ]),
+    document(
+      'cert',
+      '资格册.pdf',
+      '资格文件',
+      rev,
+      [['主体：' + company], ['体系认证证书有效期至' + (first ? 2025 : 2027) + '年12月31日']],
+      2
+    ),
+    document('price', '报价.xlsx', '投标文件', rev, [['总报价280万元', '含税包干']]),
+    document('person', '人员证明.pdf', '人员证明', rev, [
+      ['运维工程师：汐禾', '内部培训凭据 SY-2901'],
+    ]),
+    document('device', '设备证明.pdf', '设备证明', rev, [
+      [
+        '交换机检测单 云检合成第29号',
+        tech.rows.find((r) => r.text.startsWith('型号')).text,
+        tech.rows.find((r) => r.text.startsWith('功耗')).text,
+      ],
+    ]),
+  ]
+  const policy = {
+    scoreId: 'yh/campus',
+    company,
+    type,
+    minAmount: 100,
+    dateField: 'accepted',
+    from: '2024-01-01',
+    to: demoDate,
+    points: 2,
+    cited: assets.slice(0, count).map((a) => a.contractId),
+  }
+  return { version, docs, assets, policies: [policy] }
+}
+
+export function cloudProject(version = 1) {
+  const { docs, ...demo29 } = demoBundle(version)
+  const p = demoProject(docs)
+  p.audit2.demo29 = demo29
+  return p
+}
+
+// Return a fresh draft. Preserve only immutable history, never carry a running task or AI decisions.
+export function nextDemo(p) {
+  const a = p.audit2
+  if (
+    !p.demo ||
+    !a?.demo29 ||
+    a.task ||
+    a.ai?.job?.status === 'running' ||
+    a.runs.length < a.demo29.version
+  )
+    throw Error('仅支持已完成本版审查的云海示例')
+  const next = cloudProject(a.demo29.version + 1)
+  next.id = p.id
+  next.audit2.runs = JSON.parse(JSON.stringify(a.runs))
+  return next
+}
