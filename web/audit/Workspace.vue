@@ -1,4 +1,7 @@
 <script setup>
+import Compare from './Compare.vue'
+import { clean } from './clean.js'
+import { automate } from './automatic.js'
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import Assistant from './Assistant.vue'
 import { initialAI, invalidate } from './ai.js'
@@ -33,13 +36,12 @@ const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
 const steps = [
   '文件上传',
-  '招标解析',
-  '重点审查',
+  '招标要求解读',
+  '质检范围设置',
   '智能质检',
   '模拟评标',
   '质检报告',
   '整改复核',
-  'AI 核验',
 ]
 const index = ref(a.selected ?? a.runs.length - 1),
   run = computed(() => a.runs[index.value]),
@@ -96,20 +98,29 @@ function update(docs) {
 function parse() {
   const { tender, bid } = split(a.docs)
   a.rules = projectRules(tender, a.rules, bid)
-  a.coverageVersion = 1
+  a.coverageVersion = 2
 }
-if ((!a.rules.length || !a.coverageVersion) && parser) parse()
+if ((!a.rules.length || a.coverageVersion !== 2) && parser) parse()
 const entries = computed(() => matrix(split(a.docs).tender, a.rules, a.config))
 function startAI() {
   if (a.config.mode !== '全量') a.config.mode = '全量'
   start()
 }
+const ignored = computed(() =>
+  a.docs.filter((d) => d.kind === '招标文件').flatMap((d) => clean(d.rows).ignored)
+)
+const aiOpen = ref(a.step === 7)
+if (aiOpen.value) a.step = 3
 function step(n) {
+  if (n === 7) {
+    aiOpen.value = true
+    n = 3
+  }
   a.step = n
   error.value = ''
   window.scrollTo(0, 0)
 }
-async function start() {
+async function start(auto = false) {
   if (running.value) return
   revising.value = false
   running.value = true
@@ -118,9 +129,33 @@ async function start() {
   error.value = ''
   try {
     await nextTick()
+    let autoAI, summary
+    if (auto) {
+      const { tender, bid } = split(a.docs)
+      if (!tender.length || !bid.length) throw Error('请上传可读取的招标文件和投标文件')
+      a.config.mode = '全量'
+      a.task = null
+      progress.value = '正在启动本机 AI'
+      try {
+        autoAI = await automate(
+          { ...a, ai: initialAI() },
+          (t) => (progress.value = t),
+          () => paused || disposed
+        )
+        summary =
+          '本机 AI 已核验 ' +
+          autoAI.results.length +
+          ' 项，需人工复核' +
+          (autoAI.failed ? '，另有 ' + autoAI.failed + ' 项未完成' : '')
+      } catch (e) {
+        autoAI = { results: [] }
+        summary = '本机 AI 未完成，仅展示基础质检结果。' + e.message
+      }
+      if (paused || disposed) return
+    }
     const result = await execute(
       a,
-      { engine, scorer },
+      { engine, scorer, autoAI },
       async (n, t) => {
         progress.value = '已检查 ' + n + ' / ' + t
         await props.save()
@@ -128,6 +163,7 @@ async function start() {
       () => paused || disposed
     )
     if (!result || disposed) return
+    if (summary) result.aiSummary = summary
     a.runs.push(result)
     index.value = a.runs.length - 1
     a.dirty = false
@@ -189,7 +225,7 @@ function preview(row, historical = false) {
         : null,
     lines:
       historical || !d || (a.step >= 3 && (past.value || a.dirty))
-        ? [row]
+        ? row.originals || [row]
         : d.rows.slice(Math.max(0, pos - 4), pos + 5),
   }
   dialog.value.showModal()
@@ -224,14 +260,16 @@ function select(i) {
     </div>
     <div v-if="error" role="alert" class="panel danger">{{ error }}</div>
     <fieldset :disabled="running || !!inputPanel?.busy">
-      <Assistant
-        v-if="a.step === 7 || a.ai.job"
-        v-show="a.step === 7"
-        :state="a"
-        :library="library"
-        @run="startAI"
-        @preview="preview"
-      />
+      <details v-show="a.step === 3" class="panel" :open="aiOpen">
+        <summary>AI 核验设置与手动复核</summary>
+        <Assistant
+          v-if="a.step === 3 || a.ai.job"
+          :state="a"
+          :library="library"
+          @run="startAI"
+          @preview="preview"
+        />
+      </details>
       <div v-if="a.step === 0 && revising" class="panel">
         选中原投标文件并替换，保存后将自动复核。<button @click="revising = false">
           改为手动复核
@@ -245,6 +283,12 @@ function select(i) {
         @update:docs="update"
         @preview="preview"
       />
+      <details v-if="a.step === 1 && ignored.length" class="panel">
+        <summary>已跳过 {{ ignored.length }} 行页码或分隔符 · 查看原文</summary>
+        <button v-for="r in ignored" @click="preview(r)">
+          {{ r.file }} {{ r.loc }} {{ r.text }}
+        </button>
+      </details>
       <Coverage
         v-if="a.step === 1"
         :entries="entries"
@@ -255,7 +299,7 @@ function select(i) {
         @preview="preview"
       />
       <p v-if="a.step === 2 && entries.some((x) => x.status === '未识别')" class="danger">
-        存在未识别的招标条件，请在招标解析中人工处理。
+        还有待确认的要求，请在“招标要求解读”中处理。
       </p>
       <template v-if="a.step === 2">
         <button v-if="Rules" @click="center = !center">
@@ -278,8 +322,24 @@ function select(i) {
         <button v-if="a.step < 2" @click="step(a.step + 1)">
           下一步 · {{ steps[a.step + 1] }}
         </button>
-        <button class="primary" @click="start">
-          {{ a.task ? '继续检查' : run ? '重新质检并复核' : engine ? '开始质检' : '运行原版质检' }}
+        <button
+          class="primary"
+          :disabled="['running', 'queued', 'paused'].includes(a.ai.job?.state)"
+          @click="start(true)"
+        >
+          一键全量质检
+        </button>
+        <small>自动调用本机千问，连接失败时继续基础检查</small>
+        <button @click="start()">
+          {{
+            a.task
+              ? '继续检查'
+              : run
+                ? '重新质检并复核'
+                : engine
+                  ? '按当前设置检查'
+                  : '运行原版质检'
+          }}
         </button>
         <span>{{ progress }}</span>
       </div>
@@ -334,7 +394,13 @@ function select(i) {
             </div>
           </details>
         </section>
-        <Evidence
+        <p class="panel" v-if="run.aiSummary">{{ run.aiSummary }}</p>
+        <Compare
+          v-if="a.step === 3 && run.coverage?.length"
+          :key="index"
+          :run="run"
+          @preview="preview"
+        /><Evidence
           v-if="run.items.length"
           :key="index"
           :items="run.items"

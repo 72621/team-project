@@ -150,9 +150,15 @@ export function matrix(tender, rules, config, items) {
   const active = new Set(select(rules, config).map((r) => r.id))
   const byId = new Map(rules.map((r) => [r.id, r]))
   const results = new Map()
+  const suggestions = new Map()
   const conflicts = new Map()
   const sourceKey = (row) => JSON.stringify([row.file, row.loc, row.text])
   for (const item of items || []) {
+    if (item.ai && item.rule.source) {
+      const k = sourceKey(item.rule.source)
+      if (!suggestions.has(k)) suggestions.set(k, [])
+      suggestions.get(k).push(item)
+    }
     const id = item.rule.id
     if (!results.has(id)) results.set(id, [])
     results.get(id).push(item)
@@ -195,6 +201,19 @@ export function matrix(tender, rules, config, items) {
       else if (!items) status = '已配置'
       else if (enabled.every((r) => results.get(r.id)?.every((i) => i.status === '符合要求')))
         status = related.length ? '待核实' : '符合要求'
+      const hints = excluded
+        ? []
+        : (suggestions.get(sourceKey(row)) || []).filter(
+            (i) => part === row.text || part.includes(i.rule.standard)
+          )
+      if (hints.length) {
+        hits.push(...hints)
+        if (
+          ['符合要求', '未识别', '待核实'].includes(status) &&
+          hints.some((i) => i.status !== '符合要求')
+        )
+          status = '待人工确认'
+      }
       const locations = [
         ...new Map(
           hits
@@ -209,6 +228,11 @@ export function matrix(tender, rules, config, items) {
         part,
         status,
         reason: excluded || (related.length && !direct.length ? '同一原文有其他检查异常' : ''),
+        checks: [...new Set(hits)].map((i) => ({
+          reason: (i.ai ? 'AI 建议 · ' : '') + i.reason,
+          advice: i.advice,
+          status: i.status,
+        })),
         names: [...links.map((r) => r.name), ...direct.map((i) => i.rule.name)],
         complete,
         basis: JSON.stringify(

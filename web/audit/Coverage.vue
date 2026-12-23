@@ -53,18 +53,22 @@ function resolve(exclude) {
   }
   editor.value.close()
 }
+const labelFor = (k) =>
+  ({ 未识别: '待确认要求', 已配置: '已纳入检查', 人工排除: '无需检查', 未全部启用: '部分未检查' })[
+    k
+  ] || k
 </script>
 <template>
   <section class="panel coverage">
     <div class="bar">
-      <h3>招标条款覆盖矩阵</h3>
+      <h3>{{ readonly ? '招标要求核验清单' : '招标要求识别清单' }}</h3>
       <button v-if="!readonly" @click="$emit('reparse')">重新提取</button>
     </div>
     <div class="meter">
-      <b>{{ readonly ? '核验覆盖率' : '规则配置率' }}　{{ stats.percent }}</b>
+      <b>{{ readonly ? '已核验的要求占比' : '已纳入检查的要求占比' }}　{{ stats.percent }}</b>
       <progress :value="stats.done" :max="stats.total || 1" aria-label="覆盖进度" />
       <span
-        >{{ stats.done }} / {{ stats.total }} 条件　待处理 {{ stats.open }}　人工排除
+        >{{ stats.done }} / {{ stats.total }} 条件　待确认 {{ stats.open }}　无需检查
         {{ stats.excluded }}</span
       >
     </div>
@@ -72,12 +76,43 @@ function resolve(exclude) {
       有文件解析不完整，以下比例仅统计可读取的条件，不能代表整份标书。
     </p>
     <small
-      >按已解析的原文条件计数，人工排除不计入分母。{{
+      >按已解析的原文条件计数，无需检查不计入分母。{{
         readonly
-          ? '符合与不符合均计作已核验，待核实不计入。'
-          : '已配置表示纳入当前检查模式，尚未核验。'
+          ? '符合与不符合均计作已核验，待确认不计入。'
+          : '已纳入检查表示当前检查模式已覆盖，尚未核验。'
       }}</small
     >
+    <div class="stats-cards">
+      <div class="stat-card">
+        <span>要求数</span>
+        <strong>{{ props.entries.length }}</strong>
+      </div>
+      <div class="stat-card">
+        <span>明确否决条件</span>
+        <strong>{{
+          props.entries.filter(
+            (x) => /否决|废标|无效投标|投标无效/.test(x.part) && !/不否决|不作为废标/.test(x.part)
+          ).length
+        }}</strong>
+      </div>
+      <div class="stat-card">
+        <span>评分相关</span>
+        <strong>{{
+          props.entries.filter((x) => /得分|评分|满分|\d+分(?!钟)/.test(x.part)).length
+        }}</strong>
+      </div>
+      <div class="stat-card">
+        <span>必备材料</span>
+        <strong>{{
+          props.entries.filter((x) => /(必须|须|应|需).{0,8}(提供|提交|出具|附)/.test(x.part))
+            .length
+        }}</strong>
+      </div>
+      <div class="stat-card">
+        <span>待确认</span>
+        <strong>{{ props.entries.filter((x) => x.status === '未识别').length }}</strong>
+      </div>
+    </div>
     <div class="bar">
       <button
         v-for="(count, label) in counts"
@@ -85,7 +120,7 @@ function resolve(exclude) {
         :class="{ primary: filter === label }"
         @click="filter = label"
       >
-        {{ label }} {{ count }}
+        {{ labelFor(label) }} {{ count }}
       </button>
       <input
         type="search"
@@ -114,7 +149,7 @@ function resolve(exclude) {
             <td>{{ x.names.join('、') || '—' }}</td>
             <td>
               <strong :class="{ warn: !['已配置', '符合要求', '人工排除'].includes(x.status) }">{{
-                x.status
+                labelFor(x.status)
               }}</strong><small>{{ x.reason }}</small>
             </td>
             <td v-if="readonly">
@@ -127,7 +162,7 @@ function resolve(exclude) {
               <button v-else-if="x.reason" @click="delete config.dispositions[x.key]">
                 撤销排除
               </button>
-              <span v-else>重点审查中编辑</span>
+              <span v-else>在质检范围设置中编辑</span>
             </td>
           </tr>
         </tbody>
@@ -139,7 +174,7 @@ function resolve(exclude) {
       }}<button :disabled="page === pages" @click="page++">下一页</button>
     </div>
     <dialog ref="editor">
-      <h3>核对未识别条件</h3>
+      <h3>核对待确认要求</h3>
       <p>{{ selected?.part }}</p>
       <label>补充检查字段<input v-model="field" placeholder="例如，驻场人数" /></label>
       <button :disabled="!field.trim()" @click="resolve(false)">确认为自定义规则</button>
@@ -199,5 +234,29 @@ function resolve(exclude) {
 }
 .coverage dialog::backdrop {
   background: #11284266;
+}
+.stats-cards {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.stat-card {
+  flex: 1;
+  min-width: 90px;
+  background: #f5f8fd;
+  border: 1px solid #dbe5f1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: center;
+  color: #174779;
+}
+.stat-card span {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.stat-card strong {
+  font-size: 18px;
 }
 </style>
