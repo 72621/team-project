@@ -45,11 +45,13 @@ def pdf(d, path, label):
                     draw.text((96 + j*24, 2*y), ch, font=font, fill='black')
             else:
                 # Keep digits contiguous for extractors while matching the shared Anchor box.
-                line = c.beginText(48, 800-y-13)
-                line.setFont('STSong-Light', 12)
-                line.setHorizScale(100 * len(text) * 12 / pdfmetrics.stringWidth(text, 'STSong-Light', 12))
-                line.textOut(text)
-                c.drawText(line)
+                width = pdfmetrics.stringWidth(text, 'STSong-Light', 12)
+                if width > 0:
+                    line = c.beginText(48, 800-y-13)
+                    line.setFont('STSong-Light', 12)
+                    line.setHorizScale(100 * len(text) * 12 / width)
+                    line.textOut(text)
+                    c.drawText(line)
         if scan:
             c.drawImage(ImageReader(image), 0, 0, 600, 800)
         c.showPage()
@@ -81,9 +83,7 @@ def office(d, path, label):
     with ZipFile(path, 'w', ZIP_DEFLATED) as z:
         for key, data in entries:
             if key == 'docProps/core.xml':
-
                 data = re.sub(rb'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', b'2026-06-30T00:00:00Z', data)
-
             z.writestr(ZipInfo(key, STAMP.timetuple()[:6]), data, ZIP_DEFLATED)
 
 
