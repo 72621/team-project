@@ -88,14 +88,24 @@ export function word(p, kind) {
   }
   add(p.name, 1)
   add(
-    { draft: '政企解决方案', audit: '投标文件质检报告', bid: '投标应答稿', tender: '招标要求清单' }[
-      kind
-    ] +
+    {
+      v2: '质检报告 V2',
+      draft: '政企解决方案',
+      audit: '投标文件质检报告',
+      bid: '投标应答稿',
+      tender: '招标要求清单',
+    }[kind] +
       '　' +
       (p.demo ? '模拟项目　' : '') +
       '初稿待审'
   )
-  if (kind === 'draft') {
+  if (kind === 'v2') {
+    for (const table of p.tables) {
+      add(table.name, 2)
+      for (const row of table.rows.slice(1))
+        add(row.map((v, i) => table.rows[0][i] + '：' + v).join('　'))
+    }
+  } else if (kind === 'draft') {
     add('实施思路', 2)
     if (p.context) add(p.context)
     add(p.draft.intro)
