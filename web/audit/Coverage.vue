@@ -145,7 +145,8 @@ const labelFor = (k) =>
             </button>
           </div>
           <small
-            v-for="w in d.warnings.filter((w) => !d.gaps.some((g) => g.reason.includes(w)))"
+            v-for="(w, i) in d.warnings.filter((w) => !d.gaps.some((g) => g.reason.includes(w)))"
+            :key="i + ':' + w"
             class="warn"
             >{{ w }}</small
           >
@@ -155,9 +156,13 @@ const labelFor = (k) =>
         <summary>原文去向 · 待分类 {{ report.original.pending }} 段</summary>
         <select v-model="label" aria-label="原文分类">
           <option value="">全部分类</option>
-          <option v-for="l in labels">{{ l }}</option>
+          <option v-for="l in labels" :key="l">{{ l }}</option>
         </select>
-        <div v-for="b in filteredBlocks.slice(0, limit)" class="block">
+        <div
+          v-for="(b, i) in filteredBlocks.slice(0, limit)"
+          :key="b.row.rowId || b.row.file + '|' + b.row.loc + '|' + i"
+          class="block"
+        >
           <button @click="$emit('preview', b.row)">{{ b.row.file }} · {{ b.row.loc }}</button>
           <b>{{ b.labels.join('、') }}</b> {{ b.row.text }}
         </div>
@@ -171,7 +176,7 @@ const labelFor = (k) =>
     <small v-else>文件单元与原文处理统计未采集</small>
     <details v-if="history.length">
       <summary>人工处理记录 · {{ history.length }}</summary>
-      <div v-for="entry in history" class="block">
+      <div v-for="(entry, i) in history" :key="entry.at + '|' + i" class="block">
         {{ new Date(entry.at).toLocaleString() }} · {{ entry.action }} ·
         {{ entry.reason || entry.ruleId }}
         <span>{{ entries.find((e) => e.key === entry.key)?.part || '来源已更换' }}</span>
@@ -237,11 +242,11 @@ const labelFor = (k) =>
       </button>
       <select v-model="file" aria-label="筛选文件">
         <option value="">全部文件</option>
-        <option v-for="f in files">{{ f }}</option>
+        <option v-for="f in files" :key="f">{{ f }}</option>
       </select>
       <select v-model="chapter" aria-label="筛选章节">
         <option value="">全部章节</option>
-        <option v-for="c in chapters">{{ c }}</option>
+        <option v-for="c in chapters" :key="c">{{ c }}</option>
       </select>
       <select v-model="focus" aria-label="筛选要求">
         <option value="">全部要求</option>

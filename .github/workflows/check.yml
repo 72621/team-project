@@ -39,4 +39,4 @@ jobs:
           npm --prefix desktop ci --no-audit --no-fund
           npm --prefix desktop run build
       - name: Check Python syntax
-        run: python3 -m py_compile desktop/*.py
+        run: python3 -m py_compile desktop/*.py backend/*.py
