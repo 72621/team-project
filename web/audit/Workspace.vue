@@ -208,7 +208,7 @@ function select(i) {
     <div class="panel bar stepper">
       <button
         v-for="(name, i) in steps"
-        :disabled="running"
+        :disabled="running || !!inputPanel?.busy"
         :class="{ primary: a.step === i }"
         @click="step(i)"
       >
@@ -223,7 +223,7 @@ function select(i) {
       ><span v-if="a.dirty && run">配置已更改，当前展示上次报告</span>
     </div>
     <div v-if="error" role="alert" class="panel danger">{{ error }}</div>
-    <fieldset :disabled="running">
+    <fieldset :disabled="running || !!inputPanel?.busy">
       <Assistant
         v-if="a.step === 7 || a.ai.job"
         v-show="a.step === 7"
