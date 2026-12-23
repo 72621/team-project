@@ -1,4 +1,5 @@
 <script setup>
+import Hint from '../Hint.vue'
 import { computed, ref, watch } from 'vue'
 import { coverageStats } from './review.js'
 import { supplement } from './coverage.js'
@@ -65,7 +66,10 @@ const labelFor = (k) =>
       <button v-if="!readonly" @click="$emit('reparse')">重新提取</button>
     </div>
     <div class="meter">
-      <b>{{ readonly ? '已核验的要求占比' : '已纳入检查的要求占比' }}　{{ stats.percent }}</b>
+      <b
+        >{{ readonly ? '已核验的要求占比' : '已纳入检查的要求占比' }}　{{ stats.percent
+        }}<Hint :term="readonly ? '已核验的要求占比' : '已纳入检查的要求占比'"
+      /></b>
       <progress :value="stats.done" :max="stats.total || 1" aria-label="覆盖进度" />
       <span
         >{{ stats.done }} / {{ stats.total }} 条件　待确认 {{ stats.open }}　无需检查
@@ -150,7 +154,8 @@ const labelFor = (k) =>
             <td>
               <strong :class="{ warn: !['已配置', '符合要求', '人工排除'].includes(x.status) }">{{
                 labelFor(x.status)
-              }}</strong><small>{{ x.reason }}</small>
+              }}</strong
+              ><small>{{ x.reason }}</small>
             </td>
             <td v-if="readonly">
               <button v-for="(ev, i) in x.evidenceRows" :key="i" @click="$emit('preview', ev)">

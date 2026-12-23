@@ -208,7 +208,7 @@ defineExpose({ start, stop, pause, resume, checkpoint: () => clock?.checkpoint()
     <template v-if="!readonly">
       <div class="controls bar">
         <select v-model="stage" aria-label="工时阶段" :disabled="active || state === 'paused'">
-          <option v-for="s in stages">{{ s }}</option>
+          <option v-for="s in stages" :key="s">{{ s }}</option>
         </select>
         <label
           >闲置

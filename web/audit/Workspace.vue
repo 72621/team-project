@@ -1,4 +1,5 @@
 <script setup>
+import Hint from '../Hint.vue'
 import Compare from './Compare.vue'
 import { clean } from './clean.js'
 import { automate } from './automatic.js'
@@ -34,15 +35,7 @@ const a = p.audit2
 a.ai ??= initialAI()
 const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
-const steps = [
-  '文件上传',
-  '招标要求解读',
-  '质检范围设置',
-  '智能质检',
-  '模拟评标',
-  '质检报告',
-  '整改复核',
-]
+import { steps } from '../help.js'
 const index = ref(a.selected ?? a.runs.length - 1),
   run = computed(() => a.runs[index.value]),
   past = computed(() => index.value !== a.runs.length - 1)
@@ -244,6 +237,7 @@ function select(i) {
     <div class="panel bar stepper">
       <button
         v-for="(name, i) in steps"
+        :data-guide="i === 5 ? 'report' : null"
         :disabled="running || !!inputPanel?.busy"
         :class="{ primary: a.step === i }"
         @click="step(i)"
@@ -254,7 +248,7 @@ function select(i) {
     <div class="bar notice">
       <span
         >{{ p.demo ? '示例项目' : '本地项目' }} ·
-        {{ engine ? 'V2 规则引擎' : '原版六类检查 · V2 引擎待接入，暂不执行重点配置' }} ·
+        {{ engine ? '规则引擎' : '原版六类检查 · V2 引擎待接入，暂不执行重点配置' }} ·
         {{ scorer ? '原文评分' : '模拟评分待接入' }}</span
       ><span v-if="a.dirty && run">配置已更改，当前展示上次报告</span>
     </div>
@@ -319,28 +313,34 @@ function select(i) {
       </template>
       <div v-if="a.step <= 3" class="bar panel">
         <button v-if="a.step > 0" @click="step(a.step - 1)">上一步</button>
-        <button v-if="a.step < 2" @click="step(a.step + 1)">
-          下一步 · {{ steps[a.step + 1] }}
-        </button>
-        <button
-          class="primary"
-          :disabled="['running', 'queued', 'paused'].includes(a.ai.job?.state)"
-          @click="start(true)"
-        >
-          一键全量质检
-        </button>
+        <span v-if="a.step < 2"
+          ><button @click="step(a.step + 1)">下一步 · {{ steps[a.step + 1] }}</button
+          ><Hint term="下一步"
+        /></span>
+        <span
+          ><button
+            data-guide="run"
+            class="primary"
+            :disabled="['running', 'queued', 'paused'].includes(a.ai.job?.state)"
+            @click="start(true)"
+          >
+            一键全量质检</button
+          ><Hint term="一键全量质检"
+        /></span>
         <small>自动调用本机千问，连接失败时继续基础检查</small>
-        <button @click="start()">
-          {{
-            a.task
-              ? '继续检查'
-              : run
-                ? '重新质检并复核'
-                : engine
-                  ? '按当前设置检查'
-                  : '运行原版质检'
-          }}
-        </button>
+        <span
+          ><button @click="start()">
+            {{
+              a.task
+                ? '继续检查'
+                : run
+                  ? '重新质检并复核'
+                  : engine
+                    ? '按当前设置检查'
+                    : '运行原版质检'
+            }}</button
+          ><Hint v-if="!a.task && engine" :term="run ? '重新质检并复核' : '按当前设置检查'"
+        /></span>
         <span>{{ progress }}</span>
       </div>
     </fieldset>
