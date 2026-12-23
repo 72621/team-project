@@ -1,4 +1,4 @@
-import { builtins, clauses, extract, custom } from './parse.js'
+import { builtins, clauses, extract, custom, conditionText } from './parse.js'
 import { select } from './engine.js'
 
 // Positive evidence is required for a project-specific default. Manually enabled
@@ -26,7 +26,7 @@ const triggers = [
   [/项目经理职称/, /项目经理.*职称/],
   [/项目经理/, /项目经理|项目负责人/],
   [/人员数量/, /人员数量|专业人员|配备.*人/],
-  [/证书有效期/, /证书.*有效|有效.*证书/],
+  [/证书有效期/, /(?:项目经理|人员|执业|建造师).*证书|资格证书/],
   [/人员|证书/, /人员.*证书|资格证|执业证/],
   [/设备品牌/, /品牌|型号/],
   [/设备数量/, /设备数量|设备共/],
@@ -55,6 +55,7 @@ export function projectRules(tender, previous = [], bid = []) {
     }
     return {
       ...prior,
+      standard: prior.version > 1 ? prior.standard : r.standard,
       source: r.source,
       sources: r.sources,
       reference: prior.version > 1 ? prior.reference : r.reference,
@@ -171,8 +172,16 @@ export function matrix(tender, rules, config, items) {
       const hits = enabled.flatMap((r) => results.get(r.id) || [])
       // A bound cross-volume conflict must not leave the source row green.
       // For a compound row the engine binds the entire row, not a particular part.
-      const related = conflicts.get(sourceKey(row)) || []
-      const direct = part === row.text ? related : []
+      const related = (conflicts.get(sourceKey(row)) || []).filter(
+        (i) =>
+          part === row.text ||
+          !i.slot ||
+          i.slot === '主体' ||
+          hits.some((hit) => hit.slot === i.slot)
+      )
+      const direct = related.filter(
+        (i) => part === row.text || (i.slot !== '主体' && hits.some((hit) => hit.slot === i.slot))
+      )
       hits.push(...direct)
       const excluded = !links.length && decision?.reason
       const complete =
@@ -186,6 +195,14 @@ export function matrix(tender, rules, config, items) {
       else if (!items) status = '已配置'
       else if (enabled.every((r) => results.get(r.id)?.every((i) => i.status === '符合要求')))
         status = related.length ? '待核实' : '符合要求'
+      const locations = [
+        ...new Map(
+          hits
+            .flatMap((i) => i.evidence || [])
+            .filter((r) => r.kind !== '招标文件')
+            .map((r) => [sourceKey(r), r])
+        ).values(),
+      ]
       return {
         key,
         row,
@@ -193,14 +210,12 @@ export function matrix(tender, rules, config, items) {
         status,
         reason: excluded || (related.length && !direct.length ? '同一原文有其他检查异常' : ''),
         names: [...links.map((r) => r.name), ...direct.map((i) => i.rule.name)],
-        evidence: [
-          ...new Set(
-            hits
-              .flatMap((i) => i.evidence || [])
-              .filter((r) => r.kind !== '招标文件')
-              .map((r) => r.file + ' · ' + r.loc)
-          ),
-        ],
+        complete,
+        basis: JSON.stringify(
+          links.map((r) => [r.name, conditionText(r.standard), r.scope, r.fields]).sort()
+        ),
+        evidence: locations.map((r) => r.file + ' · ' + r.loc),
+        evidenceRows: locations,
       }
     })
   )

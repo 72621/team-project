@@ -153,7 +153,8 @@ async function download(type) {
     printing.value = false
   }
 }
-function preview(row) {
+const inputPanel = ref()
+function preview(row, historical = false) {
   if (!row) return
   const d = a.docs.find(
     (d) =>
@@ -164,12 +165,20 @@ function preview(row) {
   const pos = d?.rows.findIndex((l) => l.loc === row.loc && l.text === row.text)
   excerpt.value = {
     row,
+    original:
+      !historical && d && !past.value && !a.dirty && row.page && inputPanel.value?.canShow(d)
+        ? d
+        : null,
     lines:
-      !d || (a.step >= 3 && (past.value || a.dirty))
+      historical || !d || (a.step >= 3 && (past.value || a.dirty))
         ? [row]
         : d.rows.slice(Math.max(0, pos - 4), pos + 5),
   }
   dialog.value.showModal()
+}
+function showOriginal() {
+  dialog.value.close()
+  inputPanel.value.show(excerpt.value.original, excerpt.value.row.page)
 }
 function select(i) {
   index.value = i
@@ -202,10 +211,17 @@ function select(i) {
           改为手动复核
         </button>
       </div>
-      <Input v-show="a.step === 0" :docs="a.docs" @update:docs="update" @preview="preview" />
+      <Input
+        ref="inputPanel"
+        v-show="a.step === 0"
+        :docs="a.docs"
+        @update:docs="update"
+        @preview="preview"
+      />
       <Coverage
         v-if="a.step === 1"
         :entries="entries"
+        :incomplete="a.docs.some((d) => d.warnings.length || !d.rows.length)"
         :config="a.config"
         :rules="a.rules"
         @reparse="parse"
@@ -258,6 +274,7 @@ function select(i) {
       <Coverage
         v-if="a.step === 5 && run.coverage"
         :entries="run.coverage"
+        :incomplete="run.files.some((f) => f.warnings.length)"
         readonly
         @preview="preview"
       />
@@ -315,6 +332,7 @@ function select(i) {
       :runs="a.runs"
       :index="index"
       @select="select"
+      @preview="preview"
       @revise="
         () => {
           revising = true
@@ -326,8 +344,13 @@ function select(i) {
       <button @click="dialog.close()">关闭</button
       ><template v-if="excerpt"
         ><h3>{{ excerpt.row.file }} · {{ excerpt.row.loc }}</h3>
+        <p>
+          {{ excerpt.row.chapter }} {{ excerpt.row.page ? '第 ' + excerpt.row.page + ' 页' : '' }}
+          {{ excerpt.row.scan ? 'OCR 识别' : '' }}
+        </p>
+        <button v-if="excerpt.original" @click="showOriginal">查看 PDF 原页</button>
         <p v-for="l in excerpt.lines" :class="{ hit: l.loc === excerpt.row.loc }">
-          {{ l.text }}
+          <small>{{ l.loc }}　</small>{{ l.text }}
         </p></template
       >
     </dialog>

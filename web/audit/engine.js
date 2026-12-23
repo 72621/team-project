@@ -1,3 +1,4 @@
+import { conditionText } from './parse.js'
 import { norm, readable, quantities, constraint, assess } from './score.js'
 const OK = '符合要求',
   FAIL = '不符合要求',
@@ -31,6 +32,8 @@ export function select(rules, config = {}) {
 const context = (r) => norm([r.file, r.kind, r.chapter, r.text].join(' '))
 const unique = (a) => [...new Set(a.filter(Boolean))]
 const table = [
+  ['IPv6', /ipv6/],
+  ['IPv4', /ipv4/],
   ['质保期', /质保|保修|免费维护/],
   ['响应时间', /响应时|故障响应|内响应|报障响应/],
   ['恢复时间', /故障恢复|恢复时间|恢复时限|故障修复|修复时限|修复时间|内恢复/],
@@ -75,14 +78,15 @@ function scoped(row, scope) {
 }
 const inScope = (r, scopes) =>
   !scopes.length || scopes.includes('全部') || scopes.some((k) => scoped(r, k))
-const denied = /未提供|没有提供|无此|不具备|不符合|不满足|未响应|无法提供|缺少|未取得|未附/
+const denied =
+  /不支持|无法支持|不能支持|未支持|不提供|不予提供|未能提供|不予承诺|不具备支持能力|不具备|不承诺|无法满足|不响应|未提供|没有提供|无此|不符合|不满足|未响应|无法提供|缺少|未取得|未附/
 const veto = /废标|否决(?:其)?投标|投标(?:文件)?无效|无效投标|不予受理|作无效处理|予以否决/
 function object(r) {
   const s = norm(r.chapter + '，' + r.text)
   return (
     s.match(/(?:适用范围|服务范围|设备名称|设备编号|设备对象)[:：]([^，,。;|]+)/)?.[1] ||
     s.match(
-      /(?:核心|接入|汇聚)?(?:交换机|路由器|防火墙|服务器|摄像头|光模块)[a-z]?|(?:硬件|软件|整机|配件|主机|电池|一线|二线|驻场|远程|[a-z甲乙]区|[一二三]级故障|设备[a-z甲乙])/
+      /(?:核心|接入|汇聚)?(?:交换机|路由器|防火墙|服务器|摄像头|光模块)[a-z]?|(?:主链路|备用链路|备链路|硬件|软件|整机|配件|主机|电池|一线|二线|驻场|远程|[a-z甲乙]区|[一二三]级故障|设备[a-z甲乙])/
     )?.[0] ||
     ''
   )
@@ -303,7 +307,9 @@ function personCheck(ctx) {
       continue
     }
     const expiry = certs.flatMap((r) => byKind(dates([r]), '有效期').slice(-1))
-    const expired = ref?.ms != null && expiry.length && expiry.every((d) => d.ms < ref.ms)
+    const expired =
+      certs.every((r) => expiredText(r.text)) ||
+      (ref?.ms != null && expiry.length && expiry.every((d) => d.ms < ref.ms))
     let state = expired
       ? FAIL
       : !expiry.length && /有效|到期/.test(s)
@@ -311,8 +317,8 @@ function personCheck(ctx) {
         : expiry.length && !ref
           ? ASK
           : OK
-    if (!required.length && !/有效|到期/.test(s)) state = ASK
-    if (ref && ref.ms === null) state = ASK
+    if (!expired && !required.length && !/有效|到期/.test(s)) state = ASK
+    if (!expired && ref && ref.ms === null) state = ASK
     emit(
       NEG,
       state,
@@ -570,24 +576,117 @@ function visibility(ctx) {
     )
   }
 }
+
+const expiredText = (text) =>
+  /(?:已过期|已失效|已注销|被吊销|已到期|证书过期)/.test(
+    norm(text).replace(/未过期|未失效|尚未到期/g, '')
+  )
+function certificateCheck({ standard, rows, tender, emit }) {
+  const label =
+    standard.match(/(?:质量|环境|职业健康安全|信息安全)管理体系认证|iso\s?\d+/i)?.[0] || '认证证书'
+  const hits = rows.filter((r) => norm(r.text).includes(label))
+  const cutoff = byKind(dates(tender), '截止')[0] || byKind(dates(tender), '开标')[0]
+  const states = hits.map((r) => {
+    if (expiredText(r.text) || denied.test(r.text)) return FAIL
+    const end = byKind(dates([r]), '有效期').at(-1)
+    if (end?.ms != null && cutoff?.ms != null) return end.ms < cutoff.ms ? FAIL : OK
+    return ASK
+  })
+  const status = !hits.length
+    ? MISS
+    : states.every((s) => s === FAIL)
+      ? FAIL
+      : states.every((s) => s === OK)
+        ? OK
+        : ASK
+  emit(
+    NEG,
+    status,
+    label +
+      {
+        [FAIL]: ' 已过期或明确未提供',
+        [OK]: ' 截止日处于有效期内，仍需核实真伪',
+        [ASK]: ' 有效期或适用证据需核实',
+        [MISS]: ' 未找到对应证书',
+      }[status],
+    unique([...hits, cutoff?.r]),
+    label
+  )
+}
+// Evaluate only the portion describing the field. Preserve the full row as evidence.
+function segments(text, re) {
+  return norm(text)
+    .split(
+      /[,;。|]|(?:并且|以及|且|同时|但|而)(?=.{0,10}(?:不|未|支持|恢复|响应|功耗|带宽|内存|时延|到场))/
+    )
+    .filter((t) => re.test(t))
+}
+function featureCheck({ standard, rows, emit }) {
+  const features = unique(standard.match(/ipv[46]/g) || [])
+  for (const name of features) {
+    const hits = rows.filter((r) => norm(r.text).includes(name))
+    const states = hits.flatMap((r) =>
+      segments(r.text, new RegExp(name)).map((t) => {
+        if (/并非不支持|不是不支持|尚待|待确认|计划支持|拟支持|暂未确认|可能|是否/.test(t))
+          return ASK
+        if (denied.test(t) || /不兼容|未实现/.test(t)) return FAIL
+        return /支持|兼容|已实现/.test(t) ? OK : ASK
+      })
+    )
+    const status = !hits.length
+      ? MISS
+      : /不支持|不兼容|无需支持|不得支持/.test(standard)
+        ? ASK
+        : states.includes(FAIL)
+          ? FAIL
+          : states.length && states.every((x) => x === OK)
+            ? OK
+            : ASK
+    emit(
+      NEG,
+      status,
+      name.toUpperCase() +
+        ' ' +
+        { [FAIL]: '存在否定应答', [OK]: '明确支持', [ASK]: '未明确承诺', [MISS]: '未找到应答' }[
+          status
+        ],
+      hits,
+      name
+    )
+  }
+}
 function compareFields(ctx) {
   const { rule, s, rows, emit, scopes, standard, tender } = ctx
   const cross = /跨册|跨文件|跨章节|口径|一致性|完全一致|各册一致|保持一致/.test(s)
-  const keys = aliases(rule)
+  const keys = aliases(rule).filter(
+    ([name]) => !/^IPv[46]$/.test(name) || !/支持|兼容/.test(standard)
+  )
   for (const [field, re] of keys) {
     const category = cross ? CROSS : NEG
-    const hits = rows.filter((r) => re.test(norm(r.text)))
-    const refs = tender.filter((r) => re.test(norm(r.text)))
-    const declared = standard.split(/[,;。|]/).find((t) => re.test(t) && constraint(t))
-    const groups = [...new Set(hits.map(object))]
-    const wanted = object({ chapter: '', text: standard })
-    for (const group of wanted ? [wanted] : groups.length ? groups : ['']) {
-      const fields = hits.filter((r) => object(r) === group)
-      const anchor = refs.find((r) => constraint(r.text) && (!object(r) || group === object(r)))
-      const limit = constraint(declared || standard) || constraint(anchor?.text || '')
-      const evidence = unique([...fields, anchor])
+    const bind = (row) =>
+      segments(row.text, re).map((text) => ({
+        row,
+        text,
+        group: object({ chapter: '', text }) || object(row),
+      }))
+    const hits = rows.flatMap(bind)
+    const references = tender.flatMap(bind)
+    const declared = bind({ text: standard, chapter: rule.source?.chapter || '' })
+    const wanted = unique(declared.map((d) => d.group))
+    const groups = wanted.length ? wanted : [...new Set(hits.map((d) => d.group))]
+    for (const group of groups.length ? groups : ['']) {
+      const relevant = hits.filter((d) => d.group === group).map((d) => d.text)
+      const fields = unique(hits.filter((d) => d.group === group).map((d) => d.row))
+      const matching = references.filter((d) => !d.group || d.group === group)
+      const refs = unique(matching.map((d) => d.row))
+      const anchor = matching.find((d) => constraint(d.text))
+      const own = declared.find((d) => (!d.group || d.group === group) && constraint(d.text))
+      const limit =
+        constraint(own?.text || (keys.length === 1 && !declared.length ? standard : '')) ||
+        (anchor && constraint(anchor.text))
+      const evidence = unique([...fields, anchor?.row])
       const id = [field, group].join('/')
-      const values = fields.map((r) => value(r, re)).filter(Boolean)
+      const values = relevant.map((text) => value({ text }, re)).filter(Boolean)
       const scopeGap = scopes.filter((k) => k !== '全部' && !fields.some((r) => scoped(r, k)))
       if (!fields.length) {
         emit(category, MISS, field + ' 未应答或未识别', [], id)
@@ -617,9 +716,8 @@ function compareFields(ctx) {
       }
       const slot = cross ? id + '/条件' : id
       const conditions = unique(
-        refs
-          .filter((r) => !object(r) || object(r) === group)
-          .map((r) => constraint(r.text))
+        matching
+          .map((d) => constraint(d.text))
           .filter(Boolean)
           .map((c) => [c.dim, c.min, c.max].join('/'))
       )
@@ -639,14 +737,18 @@ function compareFields(ctx) {
         )
         continue
       }
-      if (fields.some((r) => denied.test(r.text))) {
+      if (relevant.some((t) => /并非不|不是不|尚待确认|待核实|预计可|拟承诺/.test(t))) {
+        emit(NEG, ASK, field + ' 承诺存在歧义，请核实', fields, slot)
+        continue
+      }
+      if (relevant.some((t) => denied.test(t))) {
         emit(NEG, FAIL, field + ' 明确未满足要求', fields, slot)
         continue
       }
       if (limit) {
         const labels = values.map((v) => (v.q ? limit.judge(v.q) : null))
         const bad = labels.includes('负偏离')
-        const missing = labels.length < fields.length || labels.includes(null)
+        const missing = labels.length < relevant.length || labels.includes(null)
         emit(
           NEG,
           bad ? FAIL : missing ? MISS : OK,
@@ -710,7 +812,12 @@ export function check(rule, bidRows, tenderRows = []) {
     if (pattern) {
       const matched = unique(tenderRows.filter((r) => readable(r) && pattern.test(norm(r.text))))
       if (matched.length) {
-        const byText = new Map(matched.map((r) => [norm(r.text), r]))
+        const byText = new Map(
+          matched.map((r) => [
+            JSON.stringify([conditionText(r.chapter || ''), conditionText(r.text)]),
+            r,
+          ])
+        )
         return [...byText].flatMap(([subject, source]) => {
           const child = { ...rule, source, standard: source.text }
           if (/评分|最高分档|评标/.test(rule.name)) child.name = '评分标准'
@@ -763,6 +870,7 @@ export function check(rule, bidRows, tenderRows = []) {
             ? '低'
             : '中'
     out.push({
+      slot,
       key: JSON.stringify([rule.id || rule.name, slot]),
       title: rule.name,
       rule,
@@ -796,7 +904,11 @@ export function check(rule, bidRows, tenderRows = []) {
         tender = tenderRows.filter(readable)
       const ctx = { rule, s, rows, tender, standard, emit, scopes }
       const n = norm(rule.name)
-      if (rule.supplement) compareFields(ctx)
+      if (/认证证书|体系认证/.test(standard) && rule.category !== '人员') certificateCheck(ctx)
+      else if (/ipv[46]/.test(standard) && /支持|兼容/.test(standard) && rule.category !== '评分') {
+        featureCheck(ctx)
+        if (quantities(standard).length) compareFields(ctx)
+      } else if (rule.supplement) compareFields(ctx)
       else if (/财务|审计报告/.test(s) && rule.category !== '评分') {
         const required = unique(standard.match(/(?:19|20)\d\d/g) || [])
         const docs = rows.filter((r) => /财务|审计报告/.test(context(r)))
@@ -898,8 +1010,10 @@ export function diff(previousItems, currentItems) {
     const c = cur.get(key)
     if (!c || !enabled(c.rule || {}) || [ERR, OFF].includes(c.status)) result.unknown.push(key)
     else if (c.status === OK) {
-      const changed = ['standard', 'scope', 'fields'].some(
-        (k) => norm(c.rule?.[k]) !== norm(p.rule?.[k])
+      const changed = ['standard', 'scope', 'fields'].some((k) =>
+        k === 'standard'
+          ? conditionText(c.rule?.standard || '') !== conditionText(p.rule?.standard || '')
+          : norm(c.rule?.[k]) !== norm(p.rule?.[k])
       )
       result[changed ? 'unknown' : 'fixed'].push(key)
     } else if (c.status === FAIL) result.remain.push(key)

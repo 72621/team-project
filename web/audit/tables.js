@@ -1,3 +1,4 @@
+import { coverageStats, reviewRows } from './review.js'
 import { actual, total, pending, focusRows, rate } from './metrics.js'
 export function tables(project, run) {
   const t = []
@@ -26,6 +27,13 @@ export function tables(project, run) {
 
   const fc = run.files.map((f) => [f.name, f.kind, f.count, esc((f.warnings || []).join('；'))])
   if (run.coverage?.length) {
+    const stats = coverageStats(run.coverage)
+    fc.push([
+      '已解析条件核验覆盖率',
+      stats.percent,
+      stats.done + '/' + stats.total,
+      '排除 ' + stats.excluded + ' 条，未解析页面不计入分母',
+    ])
     fc.push(['招标位置', '原文条件', '规则 / 状态', '投标证据或排除原因'])
     for (const x of run.coverage)
       fc.push([
@@ -169,8 +177,17 @@ export function tables(project, run) {
     ]),
     ['合计', '', '', '', '', '', total(scores)],
   ])
+  const versions = project.audit2.runs
+  const version = versions.findIndex((r) => r === run || r.date === run.date)
+  const revisions = reviewRows(versions[version - 1], run)
   s('整改任务', [
     ['状态', '问题', '建议', '备注'],
+    ...revisions.map((c) => [
+      c.status,
+      c.source.text,
+      '条款复核',
+      c.conditions.map((x) => (x.before || x.after).part + ' · ' + x.state).join('；'),
+    ]),
     ...items.filter(pending).map((i) => [i.review || i.status, i.title, i.advice, i.comment]),
     ...Object.entries({
       fixed: '已整改',
