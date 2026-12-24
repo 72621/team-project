@@ -555,9 +555,9 @@ function showIssue(project, issue) {
         <h1>政企方案编制与投标质检</h1>
         <p>{{ pages.工作台[0] }}</p>
         <div class="row" style="flex-wrap: wrap">
-          <button class="primary" @click="create(5)"><Sparkles />编制解决方案</button>
+          <button class="primary" @click="quick(true)"><Upload />快速质检</button>
           <button data-guide="create" @click="create(4)"><ShieldCheck />新建质检项目</button>
-          <button @click="quick(true)"><Upload />快速质检</button>
+          <button @click="create(5)"><Sparkles />编制解决方案</button>
         </div>
         <div class="rail shortcuts">
           <button @click="demo"><CirclePlay />体验示例</button>
@@ -565,7 +565,14 @@ function showIssue(project, issue) {
           <button v-if="hasTemplates" @click="templateProject"><BookMarked />使用质检模板</button>
         </div>
       </section>
-      <Dashboard class="v2" :projects="list" :library="db.library || []" @open="open($event, 4)" />
+      <Dashboard
+        class="v2"
+        :projects="list"
+        :library="db.library || []"
+        @open="open($event, 4)"
+        @create="create(4)"
+        @demo="demo"
+      />
     </template>
     <template v-if="page === 1 && !p">
       <div :class="{ home: page === 0 }">
@@ -750,7 +757,7 @@ function showIssue(project, issue) {
           <component :is="tabs[i][1]" />{{ tabs[i][0] }}
         </button>
         <button popovertarget="legacy-tools" :class="{ active: tab < 4 }" @click="placeMenu">
-          {{ tab < 4 ? tabs[tab][0] : '原版工具' }} <ChevronDown />
+          {{ tab < 4 ? tabs[tab][0] : '其他工具' }} <ChevronDown />
         </button>
         <div popover="auto" id="legacy-tools" ref="menu">
           <button v-for="i in [0, 1, 2, 3]" :key="i" @click="openLegacy(i)">
