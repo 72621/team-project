@@ -23,7 +23,7 @@ export async function read(file) {
     ).default
     const doc = await pdf.getDocument({
       data,
-      cMapUrl: location.origin + '/cmaps/',
+      cMapUrl: import.meta.env.BASE_URL + 'cmaps/',
       cMapPacked: true,
       isEvalSupported: false,
       useSystemFonts: true,

@@ -53,7 +53,9 @@ const p = props.project
 p.audit2 ??= init(p)
 const a = p.audit2
 a.ai ??= initialAI()
-a.checkMode ??= 'online'
+const staticDemo = import.meta.env.VITE_STATIC_DEMO === 'true'
+if (staticDemo) a.checkMode = 'rules'
+else a.checkMode ??= 'online'
 a.checkModels ??= { ...defaultModels }
 const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
@@ -519,7 +521,7 @@ function select(i) {
       <div v-if="a.step <= 2" class="bar panel">
         <label
           >质检方式
-          <select v-model="a.checkMode" :disabled="locked">
+          <select v-model="a.checkMode" :disabled="locked || staticDemo">
             <option value="online">在线 API</option>
             <option value="local">本机模型</option>
             <option value="rules">仅基础规则</option>
@@ -539,6 +541,7 @@ function select(i) {
         <small v-else-if="a.checkMode === 'local'"
           >使用本机兼容接口，常规流程可在提取步骤补充 AI 检查项。</small
         >
+        <small v-else-if="staticDemo">静态演示在浏览器中执行规则检查。使用 AI 需启动配套后端。</small>
         <small v-else>仅在浏览器执行规则检查。</small>
       </div>
       <div v-if="a.step === 0" class="bar panel">

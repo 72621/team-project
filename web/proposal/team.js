@@ -1,4 +1,6 @@
 export async function team(path, token, body, method = body ? 'POST' : 'GET') {
+  if (import.meta.env?.VITE_STATIC_DEMO === 'true')
+    throw Error('静态演示仅支持浏览器本地功能。使用 AI 或多人协作需启动配套后端。')
   const response = await fetch('/team/' + path, {
     method,
     headers: { 'X-BZT': 'workspace', 'X-Room': token || '', 'Content-Type': 'application/json' },

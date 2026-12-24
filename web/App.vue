@@ -1,5 +1,6 @@
 <script setup>
 import Easy from './Easy.vue'
+const staticDemo = import.meta.env.VITE_STATIC_DEMO === 'true'
 const easy = ref(window.location.hash !== '#workbench')
 function recordEasy(project) {
   db.value.projects.push(project)
@@ -220,7 +221,7 @@ function notify(s) {
 }
 import { api } from './browser.js'
 async function share() {
-  const url = location.origin + '/'
+  const url = new URL(import.meta.env.BASE_URL, location.href).href
   try {
     await navigator.clipboard.writeText(url)
     notify('已复制体验链接，不含本地项目数据')
@@ -1103,7 +1104,7 @@ function showIssue(project, issue) {
       </template>
     </template>
     <footer>
-      <LockKeyhole /> 项目保存在浏览器，协作稿与增强任务保存在服务端　·　中国联通 AI
+      <LockKeyhole /> {{ staticDemo ? '静态演示 · 项目保存在本浏览器，请使用模拟资料' : '项目保存在浏览器，协作稿与增强任务保存在服务端' }}　·　中国联通 AI
       黑客松参赛原型　·　初稿须人工审核
     </footer>
   </main>
@@ -1182,7 +1183,11 @@ function showIssue(project, issue) {
         </div>
         <p v-if="!risks.length">暂无风险</p></template
       >
-      <template v-if="modal === '网页体验版'"
+      <template v-if="modal === '网页体验版' && staticDemo">
+        <p>本演示支持浏览器规则质检与报告导出。AI 服务与多人协作需启动配套后端。请使用模拟资料，分享链接不包含浏览器中的项目。</p>
+        <button @click="share">复制分享链接</button>
+      </template>
+      <template v-else-if="modal === '网页体验版'"
         ><h3>方案起草</h3>
         <p>
           使用知识库摘录和模板起草。可选 BGE 中文语义检索，首次约下载 35
