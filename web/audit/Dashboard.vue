@@ -13,124 +13,179 @@
     </section>
 
     <template v-else>
-      <!-- 工作台六指标 -->
-      <section class="panel metrics-grid">
-        <div class="metric-card" v-for="m in metrics" :key="m.label">
-          <div class="metric-value" :class="m.tone">{{ m.value }}</div>
-          <div class="metric-label muted">{{ m.label }}<Hint :term="m.label" /></div>
+      <details v-if="riskTotal" class="panel risk-alert">
+        <summary>
+          <strong
+            ><ShieldAlert :size="19" />{{
+              riskProjects.length === 1
+                ? riskProjects[0].project.name
+                : riskProjects.length + ' 个项目'
+            }}
+            有 {{ riskTotal }} 项废标风险待复核</strong
+          >
+          <span class="show-risk">查看废标风险</span><span class="hide-risk">收起风险</span>
+        </summary>
+        <div v-for="{ project, items } in riskProjects" :key="project.id" class="risk-project">
+          <div class="split">
+            <b>{{ project.name }} · {{ items.length }} 项</b>
+            <button @click="$emit('report', project)">查看质检报告</button>
+          </div>
+          <ul>
+            <li v-for="(item, i) in items" :key="i">
+              {{ item.rule?.name || '废标项' }} · {{ item.status }}
+            </li>
+          </ul>
         </div>
-      </section>
-
-      <section class="time-report">
-        <div v-if="versions.length" class="bar">
-          <label
-            >工时版本
-            <select v-model="selected" aria-label="工时版本">
-              <option value="">最近正式版本</option>
-              <option v-for="v in versions" :key="v.key" :value="v.key">
-                {{ v.name }} · V{{ v.number }}
-              </option>
-            </select>
-          </label>
-          <span class="muted">{{ current.name }} · V{{ current.number }} · 只读快照</span>
+      </details>
+      <section class="panel overview">
+        <div class="split">
+          <h2>最近项目</h2>
+          <button class="all-link" @click="$emit('all')">全部项目 ›</button>
         </div>
-        <TimePanel readonly :snapshot="current?.time" />
-      </section>
+        <div class="split latest">
+          <FileText :size="23" />
+          <div>
+            <strong>{{ latestProject.name }}</strong>
+            <div class="muted">
+              {{ stageText(latestProject.stage) }} · {{ formatTime(latestProject.updated) }}
+            </div>
+          </div>
+          <button
+            v-if="latestProject.raw.audit2?.runs?.length"
+            @click="$emit('report', latestProject.raw)"
+          >
+            查看质检报告
+          </button>
+          <button v-else @click="$emit('open', latestProject.raw)">继续项目</button>
+        </div>
+        <h3>全部项目概览</h3>
 
-      <!-- 风险分布 + 占比 + 趋势 -->
-      <section class="panel risk-layout">
-        <div class="risk-block">
-          <div class="block-title">最新风险六类分布</div>
-          <div class="risk-chips">
-            <span v-for="r in riskDist" :key="r.label" class="chip">
-              <span class="dot" :style="{ background: r.color }"></span>
-              {{ r.label }} {{ r.count }}<Hint :term="r.label" />
-            </span>
+        <div class="metrics-grid">
+          <div class="metric-card" v-for="m in metrics" :key="m.label">
+            <div class="metric-value" :class="m.tone">{{ m.value.toLocaleString('zh-CN') }}</div>
+            <div class="metric-label muted">{{ m.label }}<Hint :term="m.label" /></div>
           </div>
         </div>
-        <div class="risk-block">
-          <div class="block-title">高/中/低占比</div>
-          <div class="level-bars">
-            <div class="level-row" v-for="lv in levelDist" :key="lv.label">
-              <span class="level-label">{{ lv.label }}</span>
-              <span class="bar-track"
-                ><span class="bar-fill" :style="{ width: lv.percent, background: lv.color }"></span
+      </section>
+      <details class="panel time-fold">
+        <summary><Clock3 :size="18" /> 业务工时</summary>
+        <section class="time-report">
+          <div v-if="versions.length" class="bar">
+            <label
+              >工时版本
+              <select v-model="selected" aria-label="工时版本">
+                <option value="">最近正式版本</option>
+                <option v-for="v in versions" :key="v.key" :value="v.key">
+                  {{ v.name }} · V{{ v.number }}
+                </option>
+              </select>
+            </label>
+            <span class="muted">{{ current.name }} · V{{ current.number }} · 只读快照</span>
+          </div>
+          <TimePanel readonly :snapshot="current?.time" />
+        </section>
+      </details>
+      <details class="panel more-fold">
+        <summary>风险分布、重点问题与项目明细</summary>
+        <!-- 风险分布 + 占比 + 趋势 -->
+        <section class="panel risk-layout">
+          <div class="risk-block">
+            <div class="block-title">最新风险六类分布</div>
+            <div class="risk-chips">
+              <span v-for="r in riskDist" :key="r.label" class="chip">
+                <span class="dot" :style="{ background: r.color }"></span>
+                {{ r.label }} {{ r.count }}<Hint :term="r.label" />
+              </span>
+            </div>
+          </div>
+          <div class="risk-block">
+            <div class="block-title">高/中/低占比</div>
+            <div class="level-bars">
+              <div class="level-row" v-for="lv in levelDist" :key="lv.label">
+                <span class="level-label">{{ lv.label }}</span>
+                <span class="bar-track"
+                  ><span
+                    class="bar-fill"
+                    :style="{ width: lv.percent, background: lv.color }"
+                  ></span
+                ></span>
+                <span class="muted">{{ lv.percent }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="risk-block">
+            <div class="block-title">引擎运行耗时（秒）</div>
+            <div class="trend" v-if="durationTrend.length">
+              <span
+                v-for="(d, i) in durationTrend"
+                :key="i"
+                class="trend-bar"
+                :style="{ height: d.height + '%', background: '#2f6fed' }"
+                :title="d.seconds + '秒'"
               ></span>
-              <span class="muted">{{ lv.percent }}</span>
             </div>
+            <div v-else class="muted">暂无数据</div>
           </div>
-        </div>
-        <div class="risk-block">
-          <div class="block-title">引擎运行耗时（秒）</div>
-          <div class="trend" v-if="durationTrend.length">
-            <span
-              v-for="(d, i) in durationTrend"
-              :key="i"
-              class="trend-bar"
-              :style="{ height: d.height + '%', background: '#2f6fed' }"
-              :title="d.seconds + '秒'"
-            ></span>
-          </div>
-          <div v-else class="muted">暂无数据</div>
-        </div>
-      </section>
+        </section>
 
-      <!-- 重点问题 + 最近项目表 -->
-      <section class="panel focus-section">
-        <div class="focus-list">
-          <div class="block-title">重点问题（最新待处理）</div>
-          <div v-if="topIssues.length" class="issue-list">
-            <div v-for="issue in topIssues" :key="issue.key" class="issue-item">
-              <span class="badge" :class="issue.level">{{ issue.level }}</span>
-              <span class="issue-title">{{ issue.rule.name }}</span>
-              <span class="muted">{{ issue.project }}</span>
+        <!-- 重点问题 + 最近项目表 -->
+        <section class="panel focus-section">
+          <div class="focus-list">
+            <div class="block-title">重点问题（最新待处理）</div>
+            <div v-if="topIssues.length" class="issue-list">
+              <div v-for="issue in topIssues" :key="issue.key" class="issue-item">
+                <span class="badge" :class="issue.level">{{ issue.level }}</span>
+                <span class="issue-title">{{ issue.rule.name }}</span>
+                <span class="muted">{{ issue.project }}</span>
+              </div>
             </div>
+            <div v-else class="muted">暂无待处理问题</div>
           </div>
-          <div v-else class="muted">暂无待处理问题</div>
-        </div>
-      </section>
+        </section>
 
-      <section class="panel table-section">
-        <div class="block-title">最近项目</div>
-        <table class="base-table">
-          <thead>
-            <tr>
-              <th>项目名称</th>
-              <th>类型</th>
-              <th>阶段</th>
-              <th>进度</th>
-              <th>废标数</th>
-              <th>扣分风险数</th>
-              <th>得分</th>
-              <th>更新时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in recentProjects" :key="p.id">
-              <td>{{ p.name }}</td>
-              <td>{{ p.industry || '—' }}</td>
-              <td>
-                <span class="badge stage">{{ stageText(p.stage) }}</span>
-              </td>
-              <td>{{ p.progress }}</td>
-              <td class="text-danger">{{ p.failCount || 0 }}</td>
-              <td class="text-warning">{{ p.riskCount || 0 }}</td>
-              <td>{{ p.scoreText }}</td>
-              <td class="muted">{{ formatTime(p.updated) }}</td>
-              <td><button class="primary" @click="$emit('open', p.raw)">打开</button></td>
-            </tr>
-            <tr v-if="!recentProjects.length">
-              <td colspan="9" class="muted empty">暂无真实项目</td>
-            </tr>
-          </tbody>
-        </table>
-      </section>
+        <section class="panel table-section">
+          <div class="block-title">最近项目</div>
+          <table class="base-table">
+            <thead>
+              <tr>
+                <th>项目名称</th>
+                <th>类型</th>
+                <th>阶段</th>
+                <th>进度</th>
+                <th>废标数</th>
+                <th>扣分风险数</th>
+                <th>得分</th>
+                <th>更新时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in recentProjects" :key="p.id">
+                <td>{{ p.name }}</td>
+                <td>{{ p.industry || '—' }}</td>
+                <td>
+                  <span class="badge stage">{{ stageText(p.stage) }}</span>
+                </td>
+                <td>{{ p.progress }}</td>
+                <td class="text-danger">{{ p.failCount || 0 }}</td>
+                <td class="text-warning">{{ p.riskCount || 0 }}</td>
+                <td>{{ p.scoreText }}</td>
+                <td class="muted">{{ formatTime(p.updated) }}</td>
+                <td><button class="primary" @click="$emit('open', p.raw)">打开</button></td>
+              </tr>
+              <tr v-if="!recentProjects.length">
+                <td colspan="9" class="muted empty">暂无真实项目</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </details>
     </template>
   </div>
 </template>
 
 <script setup>
+import { ShieldAlert, Clock3, FileText } from 'lucide-vue-next'
 import Hint from '../Hint.vue'
 import { computed, ref } from 'vue'
 import TimePanel from './phase3/TimePanel.vue'
@@ -140,7 +195,7 @@ const props = defineProps({
   projects: { type: Array, required: true },
   library: { type: Array, required: true },
 })
-const emit = defineEmits(['open', 'create', 'demo'])
+const emit = defineEmits(['open', 'create', 'demo', 'all', 'report'])
 
 const nonDemo = computed(() => props.projects.filter((p) => !p.demo))
 
@@ -165,16 +220,24 @@ const current = computed(
   () => versions.value.find((v) => v.key === selected.value) || versions.value[0]
 )
 
+const riskProjects = computed(() =>
+  nonDemo.value
+    .map((project) => ({
+      project,
+      items: (project.audit2?.runs?.at(-1)?.items || []).filter(
+        (i) => i.category === '废标项' && pending(i)
+      ),
+    }))
+    .filter((group) => group.items.length)
+)
+const riskTotal = computed(() => riskProjects.value.reduce((n, group) => n + group.items.length, 0))
+
 const metrics = computed(() => {
   const prj = nonDemo.value
   const runCount = prj.reduce((s, p) => s + (p.audit2?.runs?.length || 0), 0)
   const issueCount = prj.reduce((s, p) => {
     const latest = p.audit2?.runs?.slice(-1)[0]
     return s + (latest?.items?.filter((i) => pending(i)).length || 0)
-  }, 0)
-  const failCount = prj.reduce((s, p) => {
-    const latest = p.audit2?.runs?.slice(-1)[0]
-    return s + (latest?.items?.filter((i) => i.category === '废标项' && pending(i)).length || 0)
   }, 0)
   const completion = computed(() => {
     const diffs = prj.map((p) => p.audit2?.runs?.slice(-1)[0]?.diff).filter(Boolean)
@@ -188,12 +251,12 @@ const metrics = computed(() => {
     return Math.round((fixed / totalD) * 100) + '%'
   })
   return [
-    { label: '真实项目', value: prj.length, tone: 'blue' },
-    { label: '质检次数', value: runCount, tone: 'blue' },
-    { label: '待处理问题', value: issueCount, tone: 'orange' },
-    { label: '废标风险', value: failCount, tone: 'red' },
-    { label: '已沉淀规则', value: props.library.length, tone: 'red' },
-    { label: '整改完成率', value: completion.value, tone: 'green' },
+    { label: '待处理问题', value: issueCount },
+    { label: '废标风险', value: riskTotal.value, tone: riskTotal.value ? 'red' : '' },
+    { label: '整改完成率', value: completion.value },
+    { label: '质检次数', value: runCount },
+    { label: '真实项目', value: prj.length },
+    { label: '已沉淀规则', value: props.library.length },
   ]
 })
 
@@ -286,6 +349,8 @@ const recentProjects = computed(() => {
     })
 })
 
+const latestProject = computed(() => recentProjects.value[0])
+
 function stageText(stage) {
   const map = ['上传', '解析', '规则', '质检', '评标', '报告', '复核']
   return map[stage] || '—'
@@ -309,9 +374,8 @@ function formatTime(ts) {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 16px;
-  background: #f5f8fc;
-  min-height: 100vh;
+  padding: 0;
+  margin-top: 18px;
   font-size: 13px;
   color: #1a2b4a;
 }
@@ -357,44 +421,136 @@ function formatTime(ts) {
   gap: 8px;
 }
 
+.dashboard > .panel {
+  margin: 0;
+}
+.dashboard .panel {
+  min-width: 0;
+  padding: 18px 22px;
+  border-radius: 15px;
+}
+.dashboard .risk-alert summary {
+  color: #bc2436;
+}
+.dashboard summary {
+  padding: 0;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 15px;
+}
+.dashboard summary svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.dashboard .risk-alert {
+  background: #fff6f3;
+  border-color: #ffdad0;
+  color: #bc2436;
+}
+.risk-alert summary,
+.split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.risk-alert summary span {
+  border: 1px solid #f4c7c6;
+  background: white;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+.risk-alert[open] .show-risk,
+.risk-alert:not([open]) .hide-risk {
+  display: none;
+}
+.risk-project,
+.overview h3 {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e7edf5;
+  color: #364560;
+}
+.risk-project ul {
+  max-height: 260px;
+  overflow: auto;
+  line-height: 2;
+}
+.overview h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.overview .all-link {
+  border: none;
+  color: #245fcb;
+  padding: 4px;
+}
+.latest {
+  margin: 14px 0;
+  justify-content: flex-start;
+}
+.latest svg {
+  color: #2766ca;
+}
+.latest div:first-of-type {
+  flex: 1 1 180px;
+}
+.latest strong {
+  font-size: 16px;
+}
+.latest .muted {
+  margin-top: 5px;
+}
+.overview h3 {
+  font-size: 14px;
+  margin-bottom: 14px;
+}
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
 }
-
 .metric-card {
-  background: #f9fcff;
-  border-radius: 10px;
-  padding: 14px 12px;
+  display: flex;
+  flex-direction: column-reverse;
   text-align: center;
-  border: 1px solid #e1ecf9;
 }
-
 .metric-value {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
-}
-
-.metric-value.blue {
-  color: #2f6fed;
-}
-.metric-value.orange {
-  color: #e67e22;
+  font-size: 24px;
+  font-weight: bold;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 .metric-value.red {
-  color: #e74c3c;
+  color: #cc2539;
+  background: transparent;
 }
-.metric-value.green {
-  color: #16a085;
-}
-
 .metric-label {
-  margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
 }
-
+.time-report,
+.more-fold section {
+  margin-top: 16px;
+  overflow: auto;
+}
+.time-report label {
+  min-width: 0;
+  max-width: 100%;
+}
+.time-report span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .dashboard .panel {
+    padding: 14px;
+  }
+  .latest svg {
+    display: none;
+  }
+}
 .risk-layout {
   display: flex;
   gap: 24px;
