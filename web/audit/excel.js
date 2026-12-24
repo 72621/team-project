@@ -30,7 +30,7 @@ export function excel(tables) {
     const data = t.rows
       .map(
         (r, index) =>
-          `<row>${Array.from({ length: C }, (_, c) => `<c s="${index ? 0 : 1}" t="inlineStr"><is><t>${cell(r[c] ?? '')}</t></is></c>`).join('')}</row>`
+          `<row>${Array.from({ length: C }, (_, c) => (Number.isFinite(r[c]) ? `<c t="n"><v>${r[c]}</v></c>` : `<c s="${index ? 0 : 1}" t="inlineStr"><is><t>${cell(r[c] ?? '')}</t></is></c>`)).join('')}</row>`
       )
       .join('')
     const width = Array.from({ length: C }, (_, c) =>

@@ -1,28 +1,20 @@
 <template>
   <div class="evidence-root">
-    <div class="panel bar" style="margin-bottom: 12px">
-      <b>按核验结果</b>
-      <button
-        v-for="s in ['全部', ...new Set(items.map((x) => x.status))]"
-        :key="s"
-        :class="{ primary: s === status }"
-        @click="status = s"
-      >
-        {{ s }} · {{ s === '全部' ? items.length : items.filter((x) => x.status === s).length }}
-      </button>
-      <small>同一要求可能触发多个检查项。待核实与证据不足均需复核。</small>
-    </div>
-    <div class="panel bar" style="margin-bottom: 12px">
-      <div
-        v-for="c in categories"
-        :key="c.key"
-        class="stat-chip"
-        :class="c.key"
-        @click="filterCat = filterCat === c.key ? '' : c.key"
-      >
-        <span>{{ c.label }}</span>
-        <b>{{ countByCat(c.key) }}</b>
-      </div>
+    <small>按检查结果计数，点击卡片筛选。废标风险需结合原文复核，标记整改不会改变判定。</small
+    ><RiskCards v-model="risk" :items="items" />
+
+    <div class="panel bar filters">
+      <button :class="{ primary: !risk }" @click="resetFilters">全部 {{ items.length }}</button>
+      <select v-model="status" aria-label="核验状态">
+        <option value="全部">全部判定</option>
+        <option v-for="s in new Set(items.map((x) => x.status))">{{ s }}</option>
+      </select>
+      <select v-model="filterCat" class="level-select" aria-label="问题分类">
+        <option value="">全部分类</option>
+        <option v-for="c in categories" :key="c.key" :value="c.key">
+          {{ c.label }} · {{ countByCat(c.key) }}
+        </option>
+      </select>
       <input v-model="search" class="search-input" placeholder="搜索标题/原因/建议/原文..." />
       <select v-model="filterLevel" class="level-select">
         <option value="">全部级别</option>
@@ -33,10 +25,24 @@
 
     <div class="tri-column">
       <div class="col left">
+        <select
+          v-if="filtered.length"
+          class="compact-choice"
+          aria-label="切换检查结果"
+          :value="current?.key"
+          @change="currentKey = $event.target.value"
+        >
+          <option v-for="(item, i) in filtered" :value="item.key">
+            {{ i + 1 }} / {{ filtered.length }} · {{ item.title }} · {{ item.status }}
+          </option>
+        </select>
         <div class="col-title">审查结果 ({{ filtered.length }})</div>
         <div class="list-scroll">
           <div
-            v-for="(item, idx) in filtered"
+            v-for="item in filtered"
+            role="button"
+            tabindex="0"
+            @keydown.enter="currentKey = item.key"
             :key="item.key"
             class="result-item"
             :class="{ active: current?.key === item.key }"
@@ -45,7 +51,9 @@
             <div class="badge" :class="item.category">{{ item.category }}</div>
             <span class="badge" :class="item.level">{{ item.level }}风险</span>
             <div class="item-title">{{ item.title }}</div>
-            <div class="badge" :class="item.status">状态: {{ item.status }}</div>
+            <div class="badge" :class="item.status">
+              {{ item.status }} {{ item.rectified ? '· 待复查' : '' }}
+            </div>
           </div>
           <div v-if="!filtered.length" class="muted" style="padding: 24px; text-align: center">
             无匹配结果
@@ -53,121 +61,80 @@
         </div>
       </div>
 
-      <div class="col middle">
-        <div class="col-title">招标原文 / 规则</div>
-        <div class="doc-scroll" :key="current.key" v-if="current">
-          <div class="rule-box">
-            <div class="bar" style="gap: 6px">
-              <span class="badge">{{ current.rule.category }}</span>
-              <span class="muted">优先级 {{ current.rule.priority }}</span>
-            </div>
-            <div class="rule-name">{{ current.rule.name }}</div>
-            <div v-if="current.rule.scope" class="muted small">范围: {{ current.rule.scope }}</div>
-            <div class="standard-text">{{ current.rule.standard }}</div>
-            <div v-if="current.rule.reference" class="muted small">
-              参考: {{ current.rule.reference }}
-            </div>
-          </div>
-          <div
-            v-for="ev in current.evidence.filter((e) => e.kind === '招标文件')"
-            :key="ev.file + ev.loc"
-            class="origin-line"
-            @click="$emit('preview', ev)"
-            :title="ev.loc"
-          >
-            <span class="file-tag">{{ ev.kind }}</span> {{ ev.file }} · {{ ev.loc }}
-            {{ ev.chapter }}
-            <span class="muted small">{{ ev.page ? '第' + ev.page + '页' : '' }}</span>
-            <div class="quote">{{ ev.text }}</div>
-          </div>
-          <div v-if="!current.evidence.some((e) => e.kind === '招标文件')" class="muted">
-            无招标侧原文
-          </div>
+      <section v-if="current" class="detail panel">
+        <div class="bar">
+          <b class="badge" :class="current.level">{{ current.level }}风险</b>
+          <h3>{{ current.title }}</h3>
+          <b>{{ current.status }}</b><span>{{ current.review }}</span>
         </div>
-        <div v-else class="muted" style="padding: 20px">请选择左侧结果</div>
-      </div>
-
-      <div class="col bid-source">
-        <div class="col-title">投标证据 / 高亮同步</div>
-        <div class="doc-scroll" :key="current.key" v-if="current">
-          <div
-            v-for="ev in current.evidence.filter((e) => e.kind !== '招标文件')"
-            :key="ev.file + ev.loc"
-            class="evidence-line"
-            @click="$emit('preview', ev)"
-            :title="ev.loc"
-          >
-            <span class="file-tag">{{ ev.kind }}</span> {{ ev.file }}
-            <span class="muted small"
-              >{{ ev.page ? '第' + ev.page + '页' : '' }} · {{ ev.loc }}</span
+        <p class="cause"><b>判定依据</b>　{{ current.reason }}</p>
+        <div class="sidepair">
+          <section v-for="tender in [true, false]" :key="String(tender)">
+            <h4>{{ tender ? '招标要求' : '投标应答' }}</h4>
+            <template v-if="sources.some((e) => (e.kind === '招标文件') === tender)">
+              <div
+                class="quote"
+                v-for="ev in sources.filter((e) => (e.kind === '招标文件') === tender)"
+              >
+                <button @click="emit('preview', ev)">
+                  查看{{ tender ? '招标' : '投标' }}原文 · {{ ev.file }} {{ ev.loc }}
+                </button>
+                <p>{{ ev.text }}</p>
+              </div></template
             >
-            <div class="quote">{{ ev.text }}</div>
-          </div>
-          <div
-            v-if="current.evidence.filter((e) => e.kind !== '招标文件').length === 0"
-            class="muted"
+            <p v-else>{{ tender ? current.rule.standard : '未定位到投标证据，请核实原文。' }}</p>
+          </section>
+        </div>
+        <p class="advice"><b>整改建议</b>　{{ current.advice || '请核对原文' }}</p>
+        <details>
+          <summary>检查标准与影响</summary>
+          {{ current.rule.name }} · {{ current.rule.standard }} · {{ current.rule.reference }} ·
+          {{ current.impact }}
+        </details>
+        <div class="bar" v-if="!readonly">
+          <button
+            v-if="current.status !== '符合要求' && current.status !== '不适用'"
+            @click="toggleRectified(current)"
           >
-            无投标侧证据
-          </div>
+            {{ current.rectified ? '撤销整改标记' : '标记已整改' }}
+          </button>
+          <input
+            v-model="current.comment"
+            :disabled="readonly"
+            class="review-input"
+            placeholder="复核备注"
+          />
+          <button
+            v-if="!readonly"
+            class="primary"
+            @click="saveAsLibrary(current)"
+            :disabled="!current.rule.id || library.some((r) => r.id === 'hist_' + current.key)"
+          >
+            存为经验
+          </button>
+          <button v-if="!readonly" class="ghost" @click="setReview('确认问题')">确认问题</button>
+          <button v-if="!readonly" class="ghost" @click="setReview('标记误报')">标记误报</button>
+          <button v-if="!readonly" class="ghost" @click="setReview('加入整改')">加入整改</button>
+          <button v-if="!readonly" @click="emit('edit', current)">修订投标正文</button>
+          <button v-if="!readonly" class="ghost" @click="setReview('撤销')">撤销</button>
         </div>
-        <div v-else class="muted" style="padding: 20px">请选择左侧结果</div>
-      </div>
-    </div>
-
-    <div class="panel lower-panel" v-if="current">
-      <div class="bar" style="margin-bottom: 8px">
-        <span class="badge" :class="current.level">{{ current.level }}风险</span>
-        <span class="badge" :class="current.status">{{ current.status }}</span><b>{{
-          current.review
-        }}</b>
-        <input
-          v-model="current.comment"
-          :disabled="readonly"
-          class="review-input"
-          placeholder="复核备注"
-        />
-        <button
-          v-if="!readonly"
-          class="primary"
-          @click="saveAsLibrary(current)"
-          :disabled="!current.rule.id || library.some((r) => r.id === 'hist_' + current.key)"
-        >
-          存为经验
-        </button>
-        <button v-if="!readonly" class="ghost" @click="setReview('确认问题')">确认问题</button>
-        <button v-if="!readonly" class="ghost" @click="setReview('标记误报')">标记误报</button>
-        <button v-if="!readonly" class="ghost" @click="setReview('加入整改')">加入整改</button>
-        <button v-if="!readonly" @click="emit('edit', current)">修订投标正文</button>
-        <button v-if="!readonly" class="ghost" @click="setReview('撤销')">撤销</button>
-      </div>
-      <div class="grid-3">
-        <div>
-          <div class="muted small">原因</div>
-          <div>{{ current.reason }}</div>
-        </div>
-        <div>
-          <div class="muted small">影响</div>
-          <div>{{ current.impact }}</div>
-        </div>
-        <div>
-          <div class="muted small">建议</div>
-          <div>{{ current.advice }}</div>
-        </div>
-      </div>
+        <p v-if="current.rectified">已标记整改，待重新核验。原判定保留。</p>
+        <p v-if="readonly && current.comment">{{ current.comment }}</p>
+      </section>
+      <div v-else class="panel">暂无匹配结果，请切换筛选条件。</div>
     </div>
   </div>
 </template>
-
 <script setup>
-import { ref, computed } from 'vue'
-
+import { ref, computed, watch } from 'vue'
+import RiskCards from './RiskCards.vue'
+import { bucket, prioritize } from './risk.js'
 const props = defineProps({
-  items: { type: Array, required: true },
+  items: Array,
   library: { type: Array, default: () => [] },
-  readonly: { type: Boolean, default: false },
+  readonly: Boolean,
 })
-const emit = defineEmits(['preview', 'edit'])
-
+const emit = defineEmits(['edit', 'preview'])
 const categories = [
   { key: '废标项', label: '废标项' },
   { key: '负偏离', label: '负偏离' },
@@ -177,6 +144,7 @@ const categories = [
   { key: '文字质量', label: '文字质量' },
 ]
 
+const risk = ref('')
 const search = ref('')
 const status = ref('全部')
 const filterCat = ref('')
@@ -185,7 +153,7 @@ const currentKey = ref(null)
 
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return props.items.filter((item) => {
+  let list = props.items.filter((item) => {
     const matchCat = !filterCat.value || item.category === filterCat.value
     const matchLevel = !filterLevel.value || item.level === filterLevel.value
     const haystack = (
@@ -196,21 +164,55 @@ const filtered = computed(() => {
       item.evidence.map((e) => e.text).join(' ')
     ).toLowerCase()
     const matchQ = !q || haystack.includes(q)
-    return (status === '全部' || status === item.status) && matchCat && matchLevel && matchQ
+    return (
+      (status.value === '全部' || status.value === item.status) && matchCat && matchLevel && matchQ
+    )
   })
-})
 
+  return list.filter((i) => !risk.value || bucket(i) === risk.value).sort(prioritize)
+})
+watch(risk, () => {
+  onRiskFilterChange()
+  filterCat.value = ''
+  currentKey.value = null
+})
 const current = computed(() => {
   return filtered.value.find((i) => i.key === currentKey.value) || filtered.value[0] || null
 })
 
+const sources = computed(() => [
+  ...new Map(
+    (current.value?.evidence || []).map((e) => [
+      JSON.stringify([e.kind, e.file, e.loc, e.page, e.text.trim()]),
+      e,
+    ])
+  ).values(),
+])
 function countByCat(catKey) {
   return props.items.filter((i) => i.category === catKey).length
+}
+
+function resetFilters() {
+  risk.value = ''
+  filterCat.value = ''
+  currentKey.value = null
+  onRiskFilterChange()
+}
+function onRiskFilterChange() {
+  // 切换风险分类时清空其他筛选
+  search.value = ''
+  status.value = '全部'
+  filterLevel.value = ''
 }
 
 function setReview(text) {
   if (!current.value || props.readonly) return
   current.value.review = text === '撤销' ? '' : text
+}
+
+function toggleRectified(item) {
+  if (!item || props.readonly) return
+  item.rectified = !item.rectified
 }
 
 function saveAsLibrary(item) {
@@ -236,167 +238,136 @@ function saveAsLibrary(item) {
 
 <style scoped>
 .evidence-root {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 12px;
-}
-.stat-chip {
-  padding: 6px 12px;
-  border-radius: 20px;
-  background: #f0f5ff;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-.stat-chip b {
-  color: #1e3a8a;
-}
-.search-input,
-.level-select {
-  padding: 7px 12px;
-  border: 1px solid #d1d9e6;
-  border-radius: 8px;
-  font-size: 13px;
-  outline: none;
+  min-width: 0;
 }
 .tri-column {
   display: grid;
-  grid-template-columns: 280px 1fr 1fr;
-  gap: 12px;
-  height: min(55vh, 600px);
-  min-height: 360px;
+  grid-template-columns: minmax(240px, 28%) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
 }
-.col {
-  background: #fff;
+.left {
+  background: white;
+  border: 1px solid #dce5f2;
   border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
 }
 .col-title {
-  padding: 12px 16px;
-  font-weight: 600;
-  border-bottom: 1px solid #edf2f7;
-  background: #fafcff;
-  color: #1e293b;
+  padding: 15px;
+  font-weight: bold;
 }
-.list-scroll,
-.doc-scroll {
-  overflow-y: auto;
-  flex: 1;
-  padding: 8px;
+.list-scroll {
+  max-height: 580px;
+  overflow: auto;
 }
 .result-item {
-  padding: 10px 12px;
-  margin-bottom: 6px;
-  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px solid #e4ebf4;
   cursor: pointer;
-  border-left: 4px solid transparent;
-  background: #fff;
-  transition: 0.2s;
+  padding: 12px 16px;
+  text-align: left;
+  width: 100%;
+  border-radius: 0;
+  white-space: normal;
+  align-items: center;
 }
 .result-item.active {
-  background: #eaf2ff;
-  border-left-color: #2563eb;
+  background: #edf5ff;
+  box-shadow: inset 4px 0 #1865d3;
 }
 .item-title {
-  font-weight: 600;
-  font-size: 14px;
-  margin: 4px 0;
+  width: 100%;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
-.rule-box {
-  background: #f8fafc;
-  padding: 12px;
+.detail {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.detail h3,
+.detail h4,
+.detail p {
+  margin: 0;
+}
+.detail {
+  display: grid;
+  gap: 14px;
+  line-height: 1.65;
+}
+.sidepair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sidepair section {
+  background: #f5f8fd;
   border-radius: 10px;
-  margin-bottom: 12px;
+  padding: 14px;
+  max-height: 340px;
+  overflow: auto;
 }
-.rule-name {
-  font-weight: 700;
-  font-size: 15px;
-  margin: 6px 0;
+.sidepair section + section {
+  background: #f1f8f7;
 }
-.standard-text {
-  background: #fff;
-  padding: 8px;
-  border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  margin: 6px 0;
+.quote button {
+  font-size: 13px;
+  color: #165db0;
+  padding: 0;
+  white-space: normal;
+  text-align: left;
+  border: 0;
+  background: none;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.quote p {
   white-space: pre-wrap;
 }
-.origin-line,
-.evidence-line {
-  padding: 8px 10px;
-  margin-bottom: 6px;
-  background: #fff;
+.advice {
+  background: #edf5ff;
+  padding: 12px;
   border-radius: 8px;
-  border: 1px solid #edf2f7;
-  cursor: pointer;
 }
-.file-tag {
-  background: #eef2ff;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #1e40af;
-  margin-right: 4px;
-}
-.quote {
-  margin-top: 4px;
-  font-size: 13px;
-  color: #334155;
-  background: #fff4cc;
-  padding: 6px;
-  border-radius: 4px;
-}
-.lower-panel {
-  padding: 14px;
-}
+.search-input,
 .review-input {
   flex: 1;
-  padding: 8px 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 13px;
+  min-width: 130px;
 }
-.grid-3 {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 16px;
-  margin-top: 8px;
+.badge.高 {
+  background: #fff0ec;
+  color: #b52416;
 }
-.small {
-  font-size: 12px;
+.badge.中 {
+  background: #fff6df;
+  color: #904b00;
 }
-.level-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
+.compact-choice {
+  display: none;
 }
-.level-dot.高 {
-  background: #dc2626;
-}
-.level-dot.中 {
-  background: #d97706;
-}
-.level-dot.低 {
-  background: #16a34a;
-}
-.ghost {
-  background: transparent;
-  border: 1px solid #cbd5e1;
-  color: #334155;
-  padding: 6px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 12px;
-}
-.ghost:hover {
-  background: #f1f5f9;
+@media (max-width: 850px) {
+  .compact-choice {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .left:has(.compact-choice) .list-scroll,
+  .left:has(.compact-choice) .col-title {
+    display: none;
+  }
+  .detail {
+    padding: 12px;
+  }
+
+  .tri-column,
+  .sidepair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list-scroll {
+    max-height: 230px;
+  }
 }
 </style>

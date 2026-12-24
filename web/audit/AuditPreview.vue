@@ -1,4 +1,16 @@
 <script setup>
+import { scoreSheets } from './scoreSummary.js'
+import { excel } from './excel.js'
+function downloadSample() {
+  const name = '云海市智慧校园项目（只读示例）'
+  const version = 'V' + (index.value + 1)
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(excel(scoreSheets(run.value, name, version)))
+  link.download = name + '-' + version + '-得分明细.xlsx'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+}
+
 import { computed, ref, shallowRef } from 'vue'
 import { ArrowRight, Eye } from 'lucide-vue-next'
 import { loadPreview } from './preview.js'
@@ -70,13 +82,13 @@ load()
         readonly
         @preview="emit('preview', $event)"
       />
-      <Compare v-if="step === 3" :key="index" :run="run" @preview="emit('preview', $event)" />
       <Grading
         v-if="step === 4"
         :key="index"
         :run="run"
         readonly
         sample
+        @export="downloadSample"
         @preview="emit('preview', $event)"
       />
       <Coverage
@@ -94,6 +106,10 @@ load()
         readonly
         @preview="emit('preview', $event)"
       />
+      <details v-if="step === 3" class="panel">
+        <summary>全部招投标逐条对照</summary>
+        <Compare v-if="step === 3" :key="index" :run="run" @preview="emit('preview', $event)" />
+      </details>
       <Recheck
         v-if="step === 6"
         :runs="sample.runs"
