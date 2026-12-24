@@ -11,14 +11,22 @@ import { timeSummary } from './phase3/time.js'
 import Hint from '../Hint.vue'
 import Compare from './Compare.vue'
 import { clean } from './clean.js'
+import { sameRow } from './evidence.js'
 import DraftScope from './DraftScope.vue'
-import { blocks } from './ai.js'
-import { automate, extractDrafts, verifyDrafts } from './automatic.js'
+import { api, blocks, defaultModels } from './ai.js'
+import {
+  automate,
+  extractDrafts,
+  onlinePlan,
+  onlineRules,
+  verifyDrafts,
+  verifyOnline,
+} from './automatic.js'
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import Assistant from './Assistant.vue'
 import { initialAI } from './ai.js'
 import Coverage from './Coverage.vue'
-import { matrix, projectRules } from './coverage.js'
+import { coverageVersion, matrix, projectRules } from './coverage.js'
 import BasicInput from './BasicInput.vue'
 import Evidence from './Evidence.vue'
 import Grading from './Grading.vue'
@@ -45,6 +53,8 @@ const p = props.project
 p.audit2 ??= init(p)
 const a = p.audit2
 a.ai ??= initialAI()
+a.checkMode ??= 'online'
+a.checkModels ??= { ...defaultModels }
 const library = p.demo ? props.db.demoLibrary : props.db.library,
   templates = p.demo ? props.db.demoTemplates : props.db.templates
 import { steps } from '../help.js'
@@ -70,7 +80,7 @@ onBeforeUnmount(() => {
 })
 watch([a, library, templates], () => emit('changed'), { deep: true })
 watch(
-  [() => a.rules, () => a.config, () => a.interpretation],
+  [() => a.rules, () => a.config, () => a.interpretation, () => a.checkMode, () => a.checkModels],
   () => {
     a.task = null
     a.dirty = true
@@ -97,9 +107,9 @@ function update(docs) {
 function parse() {
   const { tender, bid } = split(a.docs)
   a.rules = projectRules(tender, a.rules, bid)
-  a.coverageVersion = 2
+  a.coverageVersion = coverageVersion
 }
-if ((!a.rules.length || a.coverageVersion !== 2) && parser) parse()
+if ((!a.rules.length || a.coverageVersion !== coverageVersion) && parser) parse()
 const entries = computed(() => matrix(sourceRows.value, a.rules, a.config))
 function startAI() {
   if (a.config.mode !== '全量') {
@@ -123,12 +133,21 @@ const browsing = computed(() => isPreviewStep(a.step, !!sourceRows.value.length,
 const busy = computed(() => running.value || !!inputPanel.value?.busy)
 const reading = ref(false)
 const locked = computed(() => ['running', 'queued', 'paused'].includes(a.ai.job?.state))
-const selected = computed(() => engine?.select(a.rules, a.config) || [])
-const localState = () => ({ ...a, config: { ...a.config, mode: '全量' }, ai: initialAI() })
+const online = computed(() => a.checkMode === 'online')
+const checkRules = computed(() => (online.value ? onlineRules(a.rules) : a.rules))
+const selected = computed(() => engine?.select(checkRules.value, a.config) || [])
+const plan = computed(() => (online.value ? onlinePlan(a.docs, selected.value) : []))
+function modelState(mode) {
+  return {
+    ...a,
+    config: { ...a.config, mode: '全量' },
+    ai: { config: { ...a.ai.config, mode, model: a.checkModels[mode], authorize: false } },
+  }
+}
 const reportProgress = (t) => (progress.value = t)
 const stopped = () => paused || disposed
 const available = computed(() => {
-  if (a.config.mode !== '全量') return []
+  if (a.checkMode !== 'local' || a.config.mode !== '全量') return []
   const rows = new Map(blocks(a.docs).tender.map((r) => [r.id, r]))
   const active = new Set(selected.value.map((r) => r.id))
   const blocked = entries.value.filter((x) => x.status === '人工排除')
@@ -157,7 +176,7 @@ async function interpret() {
   error.value = ''
   progress.value = '正在解读招标要求'
   try {
-    const result = await extractDrafts(localState(), reportProgress, stopped)
+    const result = await extractDrafts(modelState('local'), reportProgress, stopped)
     if (!stopped())
       a.interpretation = { ...result, drafts: result.drafts.map((d) => ({ ...d, enabled: true })) }
   } catch (e) {
@@ -208,10 +227,50 @@ async function start(auto = false, manual = false) {
     await nextTick()
     let autoAI = manual ? undefined : { results: [] },
       summary
+    if (auto) {
+      a.config.mode = '全量'
+      a.task = null
+    }
+    if (!manual && online.value && plan.value.length) {
+      const state = modelState('online')
+      const config = state.ai.config
+      const service = await api('config')
+      if (!service.online) throw Error('未配置在线服务，请切换本机模型或基础规则')
+      if (!service.configured && service.online === 'https://api.deepseek.com')
+        throw Error('未配置 DEEPSEEK_API_KEY，请配置后重启服务，或切换本机模型或基础规则')
+      if (stopped()) return
+      if (
+        !confirm(
+          '本次将向 ' +
+            service.online +
+            '（' +
+            config.model +
+            '）发送 ' +
+            plan.value.length +
+            ' 条招标原文和每条最多 10 个投标候选片段，可能包含敏感信息。' +
+            '每条最多请求 ' +
+            (1 + Number(config.retries)) +
+            ' 次，可能产生费用。是否授权本次核验？'
+        )
+      )
+        return
+      config.authorize = true
+      progress.value = '正在检索投标证据'
+      autoAI = await verifyOnline(state, plan.value, reportProgress, stopped)
+      if (stopped()) return
+      summary =
+        autoAI.job.mode +
+        ' 已核验 ' +
+        autoAI.results.length +
+        ' 条，引用已对照原文。' +
+        (autoAI.failed ? autoAI.failed + ' 条在线核验失败，请人工核实。' : '')
+    } else if (!manual && online.value) {
+      summary = '没有可直接引用的在线条款，本次仅执行本地规则。'
+    }
     if (!auto && !manual && chosen.value.length) {
       progress.value = '正在核验已选要求'
       try {
-        autoAI = await verifyDrafts(localState(), chosen.value, reportProgress, stopped)
+        autoAI = await verifyDrafts(modelState('local'), chosen.value, reportProgress, stopped)
         summary =
           '本机 AI 已核验 ' +
           autoAI.results.length +
@@ -224,15 +283,13 @@ async function start(auto = false, manual = false) {
       if (!selected.value.length && !autoAI.results.length)
         throw Error('所选 AI 要求未能核验，请重试或勾选基础检查项')
     }
-    if (auto) {
+    if (auto && a.checkMode === 'local') {
       const { tender, bid } = split(a.docs)
       if (!tender.length || !bid.length) throw Error('请上传可读取的招标文件和投标文件')
-      a.config.mode = '全量'
-      a.task = null
       progress.value = '正在启动本机 AI'
       try {
         autoAI = await automate(
-          { ...a, ai: initialAI() },
+          modelState('local'),
           (t) => (progress.value = t),
           () => paused || disposed
         )
@@ -249,7 +306,7 @@ async function start(auto = false, manual = false) {
     }
     const result = await execute(
       a,
-      { engine, scorer, autoAI },
+      { engine, scorer, autoAI, rules: !manual ? checkRules.value : a.rules },
       async (n, t) => {
         progress.value = '已检查 ' + n + ' / ' + t
         await props.save()
@@ -340,12 +397,9 @@ function recheck() {
 function preview(row, historical = false) {
   if (!row) return
   const d = a.docs.find(
-    (d) =>
-      d.name === row.file &&
-      d.kind === row.kind &&
-      d.rows.some((l) => l.text === row.text && l.loc === row.loc)
+    (d) => d.name === row.file && d.kind === row.kind && d.rows.some((l) => sameRow(l, row))
   )
-  const pos = d?.rows.findIndex((l) => l.loc === row.loc && l.text === row.text)
+  const pos = d?.rows.findIndex((l) => sameRow(l, row))
   excerpt.value = {
     row,
     original:
@@ -462,6 +516,31 @@ function select(i) {
         @update:docs="update"
         @preview="preview"
       />
+      <div v-if="a.step <= 2" class="bar panel">
+        <label
+          >质检方式
+          <select v-model="a.checkMode" :disabled="locked">
+            <option value="online">在线 API</option>
+            <option value="local">本机模型</option>
+            <option value="rules">仅基础规则</option>
+          </select>
+        </label>
+        <label v-if="a.checkMode !== 'rules'"
+          >模型
+          <input v-model.trim="a.checkModels[a.checkMode]" :disabled="locked" />
+        </label>
+        <small v-if="online"
+          >已选
+          {{
+            plan.length
+          }}
+          条原文可在线核验，发送前将列明服务地址并请求本次授权。自定义和手动追加的内置规则在本机执行。</small
+        >
+        <small v-else-if="a.checkMode === 'local'"
+          >使用本机兼容接口，常规流程可在提取步骤补充 AI 检查项。</small
+        >
+        <small v-else>仅在浏览器执行规则检查。</small>
+      </div>
       <div v-if="a.step === 0" class="bar panel">
         <button @click="emit('compose')">从需求编制方案</button>
         <button v-if="p.quickAudit && sourceRows.length" :disabled="locked" @click="step(1)">
@@ -484,7 +563,7 @@ function select(i) {
           @preview="preview"
         />
       </KeepAlive>
-      <section v-if="a.step === 1 && sourceRows.length" class="panel">
+      <section v-if="a.step === 1 && sourceRows.length && a.checkMode === 'local'" class="panel">
         <h3>本机 AI 补充提取</h3>
         <p>基础规则已解析，可直接继续。使用本机接口前请启动千问服务，提取时只提交招标侧材料。</p>
 
@@ -543,7 +622,7 @@ function select(i) {
           }}
           数字表示已选项数 / 可选项数。
         </p>
-        <ScopeCards :rules="a.rules" :config="a.config" />
+        <ScopeCards :rules="checkRules" :config="a.config" />
       </section>
       <details
         v-show="a.step === 2"
@@ -594,14 +673,17 @@ function select(i) {
         <template v-if="a.step === 0 && p.quickAudit"
           ><button class="primary" :disabled="!ready || locked" @click="start(true)">
             一键全量质检</button
-          ><small>调用本机模型并检查全部适用项</small
+          ><small>按所选质检方式检查全部适用项</small
           ><button @click="p.quickAudit = false">切换到常规流程</button></template
         >
         <button v-else-if="a.step < 2" class="primary" @click="step(a.step + 1)">
           下一步 · {{ steps[a.step + 1] }}
         </button>
         <template v-else-if="!center"
-          ><strong>已选 {{ selected.length }} 项规则 · {{ chosen.length }} 项 AI 检查</strong>
+          ><strong
+            >已选 {{ selected.length }} 项规则 · {{ online ? plan.length : chosen.length }} 项 AI
+            检查</strong
+          >
           <button
             class="primary"
             :disabled="locked || !ready || (!selected.length && !chosen.length)"

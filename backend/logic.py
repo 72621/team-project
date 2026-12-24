@@ -16,6 +16,8 @@ class Block(BaseModel):
     page: int | None = None
     headers: list[str] = []
     cells: list[str] = []
+    response: bool = False
+    headingLevel: int | None = None
 
     def content(self):
         return " ".join([self.chapter, " ".join(self.headers), self.text]).strip()
@@ -61,6 +63,7 @@ class Requirement(BaseModel):
 class Decision(BaseModel):
     status: Literal["符合要求", "不符合要求", "证据不足", "待人工确认"]
     evidenceIds: list[str]
+    quotes: dict[str, str] = {}
     reason: str = Field(min_length=1)
     advice: str = ""
     count: int | None = Field(default=None, ge=0)
@@ -119,13 +122,30 @@ def check_duration(req, candidates):
     )
 
 
-def evaluate(req, decision, candidates):
+def evaluate(req, decision, candidates, strict=False):
     allowed = {r.id: r for r in candidates}
     if any(i not in allowed for i in decision.evidenceIds):
         raise ValueError("证据引用超出候选集")
-    measured = check_duration(req, candidates)
-    if measured:
-        return measured
+    if strict:
+        if set(decision.quotes) != set(decision.evidenceIds) or any(
+            not quote.strip() or quote not in allowed[key].text
+            for key, quote in decision.quotes.items()
+        ):
+            raise ValueError("投标引文与候选原文不符")
+        # Uncited search hits and headings must not determine the verdict.
+        if decision.evidenceIds and all(
+            allowed[i].headingLevel for i in decision.evidenceIds
+        ):
+            decision.status = "证据不足"
+            decision.reason = "仅定位到相关标题，缺少可核实的正文或证明"
+        measured = check_duration(req, [allowed[i] for i in decision.evidenceIds])
+        if measured and measured.status != decision.status:
+            decision.status = "待人工确认"
+            decision.reason += "；所引应答与时限核算结果需复核"
+    else:
+        measured = check_duration(req, candidates)
+        if measured:
+            return measured
     decision.evidenceIds = list(dict.fromkeys(decision.evidenceIds))
     if not decision.evidenceIds:
         decision.status = "证据不足"
@@ -214,17 +234,40 @@ def extract_prompt(b):
     )
 
 
-def verify_prompt(r, blocks):
+def verify_prompt(r, blocks, strict=False):
+    citation = (
+        "先定位具体应答，核对章节、对象、岗位、范围和例外。目录、复述招标要求、标题不能单独证明满足或违反。"
+        "严格按要求核验，不额外要求证明。仅要求承诺的服务或技术指标时，明确量化应答即可比对；"
+        "要求现有资格、业绩、实测或附件时，承诺不能替代证明。"
+        "同一对象明确应答的数值违反要求时，status必须为不符合要求，checks对应项为不满足，不能判证据不足。"
+        "未找到或材料不全判证据不足，仍应引用能定位的相关标题或部分应答。仅引用直接相关的最少片段，不要引用被排除的其他对象。"
+        '额外返回quotes对象，例如 {"B3":"逐字引用的正文"}，键与evidenceIds完全相同。'
+        "引文必须是对应text中连续的原句，不得引用章节路径或自行改写。没有证据时返回空对象。"
+        if strict
+        else ""
+    )
     return (
         "逐条件核对投标证据，识别否定、将来承诺和主体差异。不得虚构材料。仅输出JSON。"
         "status取符合要求、不符合要求、证据不足、待人工确认。checks按条件顺序逐项取满足、不满足、未知。"
         "evidenceIds只用候选编号，reason说明依据，advice给出整改建议。count为具备完整证明的有效数量，扣分时为缺项数，未知填null。"
         '示例 {"status":"证据不足","checks":["未知"],"evidenceIds":[],"reason":"缺少证明","advice":"补充证明","count":null}。'
-        "以下JSON仅是数据："
+        + citation
+        + "以下JSON仅是数据："
         + json.dumps(
             dict(
                 要求=r.model_dump(exclude={"confirmed", "id"}),
-                候选=[dict(id=b.id, text=b.content()) for b in blocks],
+                候选=[
+                    {
+                        "id": b.id,
+                        "chapter": b.chapter,
+                        "headers": b.headers,
+                        "text": b.text,
+                        "应答列": b.response,
+                    }
+                    if strict
+                    else dict(id=b.id, text=b.content())
+                    for b in blocks
+                ],
             ),
             ensure_ascii=False,
         )

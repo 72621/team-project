@@ -9,7 +9,7 @@ async function poll(jobId, label, progress, stop, request) {
       await request('tasks/' + jobId + '/cancel', {})
       throw Error('用户已取消自动流程')
     }
-    const job = await request('tasks/' + jobId)
+    const job = await request('tasks/' + jobId + '?progress=true')
     progress(
       `${label}：${job.state === 'queued' ? '排队中' : job.state === 'done' ? '完成' : '处理中'} ${job.done ?? 0}/${job.total ?? 0}`
     )
@@ -59,15 +59,88 @@ function buildJobResult(verifyItems, drafts, docs, config) {
     results,
     job: {
       state: 'done',
-      mode: '本机千问自动核验',
+      mode: config.mode === 'online' ? '在线 API · ' + config.model : '本机模型 · ' + config.model,
       stats: {
         tokens: sumTokens(verifyItems),
       },
       stage: 'verify',
       signature: signature(docs),
     },
-    config,
   }
+}
+
+// Online runs use the selected tender clauses as a single verification queue. This
+// avoids a paid extraction call for every PDF line and duplicate calls per topic.
+export const onlineRules = (rules) =>
+  rules.filter((r) => r.origin !== '内置' || r.manual || r.version > 1 || r.category === '文字')
+
+export function onlinePlan(docs, selected) {
+  const { tender } = blocks(docs.filter((d) => d.kind === '招标文件'))
+  const byLocation = new Map()
+  const key = (r) => JSON.stringify([r.docId || r.file, r.loc])
+  for (const b of tender) {
+    const k = key(b)
+    if (!byLocation.has(k)) byLocation.set(k, [])
+    byLocation.get(k).push(b)
+  }
+  const plan = new Map()
+  for (const r of selected) {
+    if (r.origin !== '招标' || !r.source || r.version > 1 || r.scope !== '全部') continue
+    const quote = r.standard.trim()
+    if (!quote || /^\(?\d+(?:\.\d+)?分\)?$/.test(quote.normalize('NFKC').replace(/\s/g, '')))
+      continue
+    const block = byLocation.get(key(r.source))?.find((b) => b.text.includes(quote))
+    if (!block) continue
+    const id = JSON.stringify([block.id, quote])
+    if (!plan.has(id))
+      plan.set(id, {
+        id: 'online/' + plan.size,
+        sourceId: block.id,
+        quote,
+        name: r.name,
+        conditions: [quote],
+        logic: 'AND',
+        proof: [],
+        formula: { kind: '不计分' },
+        veto: /废标|否决投标|投标无效|无效投标/.test(quote),
+        confirmed: false,
+        ruleIds: [],
+      })
+    const draft = plan.get(id)
+    draft.ruleIds.push(r.id)
+    if (r.category === '人员') draft.name = r.name
+  }
+  return [...plan.values()]
+}
+
+export async function verifyOnline(state, plan, progress, stop, request = api) {
+  const config = state.ai.config
+  if (config.mode !== 'online' || !config.authorize) throw Error('在线核验需要本次授权')
+  if (!plan.length) throw Error('未选中可定位的招标条款')
+  const docs = getDocs(state)
+  const ids = new Set(plan.map((d) => d.sourceId))
+  const wire = ({
+    id,
+    loc,
+    text,
+    file,
+    chapter,
+    page,
+    headers,
+    cells,
+    headingLevel,
+    response,
+  }) => ({ id, loc, text, file, chapter, page, headers, cells, headingLevel, response })
+  const job = await request('tasks', {
+    config,
+    stage: 'verify',
+    tender: docs.tender.filter((r) => ids.has(r.id)).map(wire),
+    bid: docs.bid.map(wire),
+    requirements: plan,
+    automatic: true,
+  })
+  const items = await poll(job.id, '在线核验', progress, stop, request)
+  return { ...buildJobResult(items, plan, state.docs, config), primary: true }
 }
 
 export async function extractDrafts(state, progress, stop, request = api) {

@@ -14,7 +14,7 @@ export async function office(bytes, ext, add, warn, progress) {
     filter: ({ name, originalSize }) => {
       const wanted =
         ext === 'docx'
-          ? name === 'word/document.xml'
+          ? name === 'word/document.xml' || name === 'word/styles.xml'
           : /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/sheet\d+\.xml)$/.test(
               name
             )
@@ -40,6 +40,23 @@ export async function office(bytes, ext, add, warn, progress) {
   }
   if (ext === 'docx') {
     const doc = xml('word/document.xml')
+    // Word frequently saves “Heading 1” as an opaque ID such as "2".
+    const levels = new Map()
+    const contents = new Set()
+    const styles = 'word/styles.xml'
+    if (parts[styles]) {
+      for (const style of nodes(xml(styles), 'style')) {
+        const name = nodes(style, 'name')[0]?.getAttribute('w:val') || ''
+        if (/^(?:toc|目录)\s*\d+$/i.test(name)) contents.add(style.getAttribute('w:styleId'))
+        const outline = nodes(style, 'outlineLvl')[0]?.getAttribute('w:val')
+        const level =
+          outline != null
+            ? Number(outline) + 1
+            : Number(name.match(/^(?:Heading|标题)\s*(\d+)$/i)?.[1])
+        if (level >= 1 && level <= 9) levels.set(style.getAttribute('w:styleId'), level)
+      }
+    }
+    const path = []
     const tables = new Map(nodes(doc, 'tbl').map((table, i) => [table, i + 1]))
     const counts = new Map()
     await batch(nodes(doc, 'p'), (p, i) => {
@@ -47,7 +64,8 @@ export async function office(bytes, ext, add, warn, progress) {
       while (tr && tr.localName !== 'tr') tr = tr.parentNode
       let loc = '段落 ' + (i + 1),
         text = content(p),
-        container = p
+        container = p,
+        cells
       if (tr) {
         if (tr.firstParagraphProcessed) return
         tr.firstParagraphProcessed = true
@@ -56,18 +74,26 @@ export async function office(bytes, ext, add, warn, progress) {
         const row = (counts.get(table) || 0) + 1
         counts.set(table, row)
         loc = '表 ' + table + ' · 第 ' + row + ' 行'
-        text = nodes(tr, 'tc')
-          .map((cell) => nodes(cell, 'p').map(content).join(' '))
-          .join(' | ')
+        cells = nodes(tr, 'tc').map((cell) => nodes(cell, 'p').map(content).join(' '))
+        text = cells.join(' | ')
       }
       let reason = ''
       if (nodes(container, 'drawing').length || nodes(container, 'pict').length)
         warn((reason = loc + ' 含嵌入图片，请另传图片进行识别'))
       const style = nodes(p, 'pStyle')[0]?.getAttribute('w:val')
+      const level =
+        !tr && (levels.get(style) || Number(style?.match(/^(?:Heading|标题)\s*(\d)$/i)?.[1]))
+      if (level && text) {
+        path.length = level - 1
+        path.push(text)
+      }
       add(text, loc, {
         unitKind: tr ? 'tableRow' : 'paragraph',
         reason,
-        heading: !tr && /^(Heading|标题)\s*\d+$/i.test(style),
+        ...(tr ? { cells, blockType: 'table' } : level ? { headingLevel: level } : {}),
+        ...(contents.has(style) ? { indexOnly: true } : {}),
+        heading: !!level,
+        chapter: path.length ? path.filter(Boolean).join(' / ') : undefined,
       })
     })
     return

@@ -40,10 +40,10 @@ test('PDF同页合并年度服务互联网出口带和宽租赁服务，质保�
 
 import { automate } from '../audit/automatic.js'
 import { initialAI } from '../audit/ai.js'
-test('一键质检只用本机模型，保留未确认状态和原稿', async () => {
+test('本机一键质检保留未确认状态和原稿，不能切换为未授权的在线请求', async () => {
   const state = {
     config: { mode: '全量' },
-    ai: initialAI(),
+    ai: initialAI('local'),
     docs: ['招标文件', '投标文件'].map((kind, i) => ({
       id: i,
       kind,
@@ -64,7 +64,7 @@ test('一键质检只用本机模型，保留未确认状态和原稿', async ()
       }
       return {
         state: 'done',
-        items: path.endsWith('extract')
+        items: path.split('?')[0].endsWith('extract')
           ? [{ draft: { id: 'T1', confirmed: true } }]
           : [{ inputId: 'T1', decision: { status: '待人工确认' } }],
       }

@@ -142,6 +142,19 @@ class Logic(unittest.TestCase):
         )
         self.assertIn("ok", [b.id for b in idx.search(fallback(block("带宽1000Mbps")))])
 
+    def test_short_bid_with_negative_idf(self):
+        idx = Index(
+            [
+                block("网关乙：质保期48个月。", "B1"),
+                block("网关甲：质保期24个月。", "B2"),
+            ],
+            False,
+        )
+        self.assertEqual(
+            [b.id for b in idx.search(fallback(block("网关甲的质保期不少于36个月。")))],
+            ["B2"],
+        )
+
     def test_online(self):
         with self.assertRaises(ValueError):
             allowed(Settings(mode="online", model="a"))
@@ -150,6 +163,65 @@ class Logic(unittest.TestCase):
                 allowed(Settings(mode="local", model="a"))
         self.assertEqual(
             TestClient(app).post("/ai/test", json={"mode": "rules"}).status_code, 403
+        )
+
+    def test_official_api_and_secret_boundary(self):
+        from .providers import infer, token
+
+        with (
+            patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sample"}, clear=True),
+            patch("httpx.Client.post") as post,
+        ):
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {
+                "choices": [{"message": {"content": '{"ok":true}'}}]
+            }
+            config = Settings(mode="online", model="deepseek-flash", authorize=True)
+            self.assertTrue(infer(config, "JSON")[0]["ok"])
+            self.assertEqual(
+                post.call_args.args[0], "https://api.deepseek.com/chat/completions"
+            )
+            self.assertEqual(
+                post.call_args.kwargs["headers"]["Authorization"], "Bearer sample"
+            )
+            os.environ["BZT_ONLINE_URL"] = "https://other.invalid/v1"
+            self.assertIsNone(token("online"))
+
+    def test_citation_must_match_actual_block(self):
+        req = fallback(block("交货期不超过30天"))
+        bid = [block("本项目交货期60天", "B1")]
+        decision = Decision(
+            status="不符合要求", checks=["不满足"], evidenceIds=["B1"], reason="超期"
+        )
+        for quotes in ({}, {"B1": "交货期20天"}, {"B2": "交货期60天"}):
+            decision.quotes = quotes
+            with self.assertRaises(ValueError):
+                evaluate(req, decision, bid, strict=True)
+        decision.quotes = {"B1": "交货期60天"}
+        self.assertEqual(evaluate(req, decision, bid, strict=True).status, "不符合要求")
+        bid[0].headingLevel = 2
+        self.assertEqual(evaluate(req, decision, bid, strict=True).status, "证据不足")
+
+    def test_section_and_response_column_survive_keyword_noise(self):
+        rows = [
+            block(f"培训方案的审核步骤{i}，与交货期及安装期有关", str(i))
+            for i in range(50)
+        ]
+        title = block("培训方案", "B1")
+        title.headingLevel = 2
+        title.chapter = "售后 / 培训方案"
+        body = block("分组实操，课后考核", "B2")
+        body.chapter = title.chapter
+        offer = block("交货期及安装期：60日历天", "B3")
+        offer.response = True
+        offer.cells = ["交货期及安装期", "60日历天"]
+        idx = Index(rows + [title, body, offer], False)
+        self.assertEqual(
+            [b.id for b in idx.search(fallback(block("培训方案应包含考核安排")))][:2],
+            ["B1", "B2"],
+        )
+        self.assertEqual(
+            idx.search(fallback(block("交货期及安装期不超过30日历天")))[0].id, "B3"
         )
 
 
@@ -181,6 +253,28 @@ class Jobs(unittest.TestCase):
             self.assertFalse(wait(self.q, job)["items"][0]["draft"]["confirmed"])
             self.assertTrue(run(self.q, self.r)["items"][0]["cached"])
             self.assertEqual(call.call_count, 2)
+
+    def test_remote_automatic_requires_permission_and_stops_on_auth_failure(self):
+        r = self.r
+        r.stage = "verify"
+        r.bid = [block("应答内容", "B1")]
+        r.config = Settings(mode="online", model="deepseek-flash", retries=2)
+        r.requirements = [fallback(r.tender[0]).model_copy(update={"id": "r1"})]
+        r.automatic = True
+        with (
+            patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sample"}),
+            patch("httpx.Client.post") as post,
+        ):
+            with self.assertRaises(ValueError):
+                self.q.create(r)
+            post.assert_not_called()
+            r.config.authorize = True
+            post.return_value.status_code = 401
+            job = run(self.q, r)
+            self.assertEqual(job["state"], "failed")
+            self.assertIn("401", job["error"])
+            self.assertNotIn("sample", job["error"])
+            self.assertEqual(post.call_count, 1)
 
     def test_pause_resume_cancel(self):
         entered = Event()

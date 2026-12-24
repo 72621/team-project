@@ -18,7 +18,7 @@ export function focusRows(run) {
     .filter((r) => !r.applicability || r.enabled || r.manual)
     .filter((r) => r.origin === '自定义' || ['必查', '重点'].includes(r.priority))
     .map((rule) => {
-      const items = run.items.filter((i) => i.rule.id === rule.id)
+      const items = run.items.filter((i) => i.rule.id === rule.id || i.ruleIds?.includes(rule.id))
       const has = (s) => items.some((i) => i.status === s)
       const status = has('不符合要求')
         ? '异常'

@@ -79,7 +79,13 @@
                 <button @click="emit('preview', ev)">
                   查看{{ tender ? '招标' : '投标' }}原文 · {{ ev.file }} {{ ev.loc }}
                 </button>
-                <p>{{ ev.text }}</p>
+                <small v-if="ev.hint">相关位置，尚未核实为证明</small>
+                <small v-if="ev.chapter && ev.chapter !== ev.text">{{ ev.chapter }}</small>
+                <p v-if="ev.quote && ev.text.includes(ev.quote)">
+                  {{ ev.text.slice(0, ev.text.indexOf(ev.quote)) }}<mark>{{ ev.quote }}</mark
+                  >{{ ev.text.slice(ev.text.indexOf(ev.quote) + ev.quote.length) }}
+                </p>
+                <p v-else>{{ ev.text }}</p>
               </div></template
             >
             <p v-else>{{ tender ? current.rule.standard : '未定位到投标证据，请核实原文。' }}</p>

@@ -1,3 +1,5 @@
+import { personnelTopic } from './personnel.js'
+
 export const categories = ['资格', '商务', '评分', '人员', '技术', '文字']
 export const priorities = ['必查', '重点', '常规', '不适用']
 const topics = [
@@ -13,14 +15,16 @@ const topics = [
   ['废标及否决', '资格', /废标|否决|无效投标|投标无效|实质性|★/],
   ['财务报告', '资格', /财务|审计报告|资产负债表/],
   ['企业信誉查询', '资格', /信誉|信用|失信|查询时间|打印日期|报告生成时间/],
-  ['商务要求', '商务', /商务|工期|付款|报价|合同|服务期限|交付|交货期|完工|培训|履约/],
+  [
+    '商务要求',
+    '商务',
+    /商务|工期|付款|报价|合同|服务期限|交付|交货期|交货地点|完工|培训|履约|供货方案|项目实施方案|实施方案应包含|类似项目业绩/,
+  ],
   [
     '技术参数及设备',
     '技术',
-    /设备|技术|参数|型号|带宽|吞吐量|时延|延迟|功耗|可用率|日志留存|内存|容量|频率|主频|功率|IPv6|IPv4|支持.{1,24}协议/i,
+    /设备|技术|参数|型号|带宽|吞吐量|时延|延迟|功耗|可用率|日志留存|内存|容量|频率|主频|功率|IPv6|IPv4|支持.{1,24}(?:协议|管控|授权)/i,
   ],
-  ['项目经理资格', '人员', /项目经理|项目负责人/],
-  ['项目人员证书', '人员', /人员|职称|社保|工程师|执业资格/],
   ['设备检测报告', '技术', /检测报告|检验报告|测试报告/],
   ['固定格式及模板', '资格', /格式|模板|范本|样式/],
   ['评标办法与评分表', '评分', /评标|评分|满分|得分|加分|最高档|最高分档|\d+分(?!钟|贝)/],
@@ -87,7 +91,12 @@ const normalize = (s) =>
     .normalize('NFKC')
     .replace(/\s+/g, '')
     .replace(/[。；;]+$/, '')
-const clarification = (r) => /澄清|补遗|更正|变更公告/.test(normalize(r.file + r.chapter + r.text))
+// A procedural mention of clarification during evaluation is not an amendment.
+const clarification = (r) =>
+  /澄清|补遗|更正|变更公告/.test(normalize(r.file || '')) ||
+  [r.chapter, r.text].some((s) =>
+    /^(?:澄清|补遗|更正|变更公告)(?:[:：]|公告|文件|通知|如下|$)/.test(conditionText(s || ''))
+  )
 
 const metrics = [
   ['故障响应时间', /故障响应|响应时间|响应时限|内响应|报障响应/],
@@ -102,7 +111,7 @@ function fragments(raw) {
     if (
       parts.length &&
       scoreLine.test(normalize(parts.at(-1))) &&
-      /^(?:满|每|达到|不足|超过|\d+个)/.test(normalize(sentence)) &&
+      /^(?:满|每|达到|不足|超过|\d+个|具有[初中高]级工程师|本项最高得)/.test(normalize(sentence)) &&
       scoreLine.test(normalize(sentence))
     ) {
       parts[parts.length - 1] += '；' + sentence
@@ -150,7 +159,10 @@ export function clauses(row) {
       matches = found.map(([name]) => [name, '商务'])
     } else if (scoreLine.test(text)) {
       matches = matches.filter(([name]) => name === '评标办法与评分表' || name === '废标及否决')
+      if (/^\(?\d+(?:\.\d+)?分\)?$/.test(text)) matches = []
     }
+    const personnel = personnelTopic(text)
+    if (personnel) matches.push([personnel, '人员'])
     // A page break, clause number or sibling reordering must not transfer a decision.
     const identity = conditionText(part)
     const scope = conditionText(row.chapter || '')
@@ -209,7 +221,8 @@ export function custom(text) {
     /商务册|技术册|资格册|售后服务方案|信用中国网页|检测报告|商务文件|技术文件|人员证明|设备证明|投标文件|资格文件/g
   ))
     scope.push(match[0])
-  const topic = topics.find(([, , re]) => re.test(text))
+  const personnel = personnelTopic(normalize(text))
+  const topic = personnel ? [personnel, '人员'] : topics.find(([, , re]) => re.test(text))
   let name = text.slice(0, 36),
     category = topic?.[1] || '文字'
   if (/质保期|保修期|免费维护期/.test(text)) {

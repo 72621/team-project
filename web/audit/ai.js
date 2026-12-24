@@ -1,5 +1,6 @@
 import { documentRows } from './clean.js'
 import { scoreKey } from './score.js'
+import { personnelEvidence, personnelRole, personnelTopic } from './personnel.js'
 export async function api(path, data) {
   const response = await fetch(
     '/ai/' + path,
@@ -20,11 +21,12 @@ export async function api(path, data) {
     throw Error(typeof body.detail === 'string' ? body.detail : '请求无效，请核对条款及评分公式')
   return body
 }
-export function initialAI() {
+export const defaultModels = { online: 'deepseek-flash', local: 'qwen3.5:4b' }
+export function initialAI(mode = 'online') {
   return {
     config: {
-      mode: 'local',
-      model: 'qwen3.5:4b',
+      mode,
+      model: defaultModels[mode] || '',
       concurrency: 1,
       retries: 1,
       vectors: true,
@@ -57,7 +59,8 @@ export function blocks(docs) {
   }
   return { tender, bid }
 }
-export const signature = (docs) => JSON.stringify(docs.map((d) => [d.id, d.kind]))
+// Old B-numbers may point at different rows after removing index tables.
+export const signature = (docs) => JSON.stringify([2, docs.map((d) => [d.id, d.kind, d.revision])])
 export function invalidate(ai, oldDocs, docs) {
   if (!ai) return
   const tender = (ds) => signature(ds.filter((d) => d.kind === '招标文件'))
@@ -73,18 +76,19 @@ export function review(item, status, reason, ids) {
   if (ids.some((id) => !item.candidates.includes(id))) throw Error('引用超出候选范围')
   return { status, reason: reason.trim(), evidenceIds: [...ids], time: Date.now() }
 }
-// An AI finding is supplemental. It cannot change an existing rule's verdict.
+// Manual suggestions supplement the report. Online primary checks bind to selected rules.
 export function addAI(state, items, scores) {
   const ai = state.ai
   if (
     !ai?.results.length ||
     ai.job?.signature !== signature(state.docs) ||
     ai.job?.state !== 'done' ||
-    state.config.mode !== '全量'
+    (!ai.primary && state.config.mode !== '全量')
   )
     return
   const { tender, bid } = blocks(state.docs)
   const sources = new Map([...tender, ...bid].map((b) => [b.id, b]))
+  const roles = new Map()
   for (const x of ai.results) {
     const draft = ai.drafts.find((d) => d.id === x.inputId)
     if (!draft || (!draft.confirmed && !ai.automatic)) continue
@@ -94,12 +98,30 @@ export function addAI(state, items, scores) {
     const verdict = manual || x.decision
     const evidence = verdict.evidenceIds
       .filter((id) => x.candidates.includes(id) && id.startsWith('B'))
-      .map((id) => sources.get(id))
+      .map((id) => {
+        const row = sources.get(id)
+        const quote = verdict.quotes?.[id]
+        if (ai.primary && (!quote?.trim() || !row?.text.includes(quote))) return null
+        return quote && row?.text.includes(quote) ? { ...row, quote } : row
+      })
       .filter(Boolean)
     let status = verdict.status
     if (!manual && status === '符合要求') status = '待人工确认'
     if (!evidence.length && status !== '待人工确认') status = '证据不足'
-    const rule = {
+    let reason = verdict.reason
+    if (ai.primary && personnelTopic(draft.quote)) {
+      const role = personnelRole(draft.quote)
+      if (!roles.has(role)) roles.set(role, personnelEvidence(bid, role))
+      const found = roles.get(role)
+      if (!found.people.size && !evidence.some((e) => e.scan && !e.headingLevel)) {
+        const hints = found.evidence.filter((e) => !evidence.some((b) => b.id === e.id))
+        evidence.unshift(...hints.map((e) => ({ ...e, hint: true })))
+        status = '证据不足'
+        reason = role + '姓名、岗位与本人证明未能对应，请核对人员表及附件。' + reason
+      }
+    }
+    const bound = ai.primary && state.rules.find((r) => r.id === draft.ruleIds?.[0])
+    const rule = bound || {
       id: 'ai/' + draft.id,
       origin: '自定义',
       name: draft.name,
@@ -146,13 +168,16 @@ export function addAI(state, items, scores) {
         source.chapter,
         draft.id,
       ]),
-      title: 'AI · ' + draft.name,
+      title:
+        'AI · ' +
+        (bound ? draft.quote.slice(0, 36) + (draft.quote.length > 36 ? '…' : '') : draft.name),
       rule,
+      ...(bound ? { ruleIds: draft.ruleIds, key: JSON.stringify(['online', bound.id]) } : {}),
       category:
         draft.veto && !ai.automatic ? '废标项' : rule.category === '评分' ? '最高分档' : '负偏离',
       status,
       level: status === '符合要求' ? '低' : draft.veto ? '高' : '中',
-      reason: verdict.reason,
+      reason,
       advice: x.decision.advice || '请核对原文',
       impact: manual ? '人工已复核' : 'AI 建议，需人工核实',
       evidence: [source, ...evidence],

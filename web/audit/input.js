@@ -115,11 +115,12 @@ export async function decode(file, kind, progress = () => {}) {
     }
     if (
       heading ||
-      /^(第[一二三四五六七八九十百\d]+[章节篇册]|[一二三四五六七八九十]+、|[1-9]\d*[.、\s](?!\d)).{1,70}$/.test(
-        text
-      )
+      (!info.cells &&
+        /^(第[一二三四五六七八九十百\d]+[章节篇册]|[一二三四五六七八九十]+、|[1-9]\d*[.、\s](?!\d)).{1,70}$/.test(
+          text
+        ))
     )
-      chapter = text
+      chapter = section ?? text
     rows.push({
       ...info,
       docId: id,

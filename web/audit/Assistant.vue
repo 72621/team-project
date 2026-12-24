@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { api, blocks, review, signature } from './ai.js'
+import { api, blocks, defaultModels, review, signature } from './ai.js'
 const props = defineProps({ state: Object, library: Array })
 const emit = defineEmits(['preview', 'run'])
 const ai = props.state.ai
@@ -277,7 +277,10 @@ function test() {
         </summary>
         <fieldset :disabled="locked" class="options">
           <label
-            >运行方式<select v-model="config.mode">
+            >运行方式<select
+              v-model="config.mode"
+              @change="config.model = defaultModels[$event.target.value] || ''"
+            >
               <option value="rules">基础规则与检索</option>
               <option value="builtin" :disabled="!service.builtin">内置千问</option>
               <option value="local">本机兼容接口</option>
@@ -329,7 +332,9 @@ function test() {
         >
           核验已确认条款
         </button>
-        <button :disabled="locked || !ai.results.length" @click="emit('run')">确认范围并合入全量质检</button>
+        <button :disabled="locked || !ai.results.length" @click="emit('run')">
+          确认范围并合入全量质检
+        </button>
       </header>
       <div v-if="ai.job" class="task">
         <header>

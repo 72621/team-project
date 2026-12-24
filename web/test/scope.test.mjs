@@ -4,7 +4,7 @@ import { extractDrafts, verifyDrafts } from '../audit/automatic.js'
 import { initialAI, signature } from '../audit/ai.js'
 test('解读不发送应答，按已选范围核验并保留编辑结果', async () => {
   const state = {
-    ai: initialAI(),
+    ai: initialAI('local'),
     config: { mode: '全量' },
     docs: ['招标文件', '投标文件'].map((kind, id) => ({
       kind,
@@ -20,7 +20,7 @@ test('解读不发送应答，按已选范围核验并保留编辑结果', async
     }
     return {
       state: 'done',
-      items: path.endsWith('extract')
+      items: path.split('?')[0].endsWith('extract')
         ? [{ draft: { id: 'T1' } }, { draft: { id: 'T2' } }]
         : [{ inputId: 'T1', decision: {} }],
     }
