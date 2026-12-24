@@ -1,4 +1,6 @@
 <script setup>
+import ScopeCards from './ScopeCards.vue'
+import { categories } from './parse.js'
 import Standards from './Standards.vue'
 import AuditPreview from './AuditPreview.vue'
 import { isPreviewStep } from './preview.js'
@@ -23,6 +25,7 @@ import Grading from './Grading.vue'
 import Recheck from './Recheck.vue'
 import PrintReport from './PrintReport.vue'
 
+import { scoreSheets } from './scoreSummary.js'
 import { excel } from './excel.js'
 import { tables } from './tables.js'
 import { focusRows, pending } from './metrics.js'
@@ -192,7 +195,7 @@ async function start(auto = false, manual = false) {
   )
     return
   if (!auto && !manual && chosen.value.some(invalid)) {
-    error.value = '请返回招标要求解读，补全检查项名称和条件'
+    error.value = '请返回招标要求提取，补全检查项名称和条件'
     return
   }
   revising.value = false
@@ -286,7 +289,8 @@ async function download(type) {
       printer.value.print()
       return
     }
-    const rows = type === 'score' ? report.value.filter((t) => t.name === '模拟评标') : report.value
+    const rows =
+      type === 'score' ? scoreSheets(run.value, p.name, 'V' + (index.value + 1)) : report.value
     const blob =
       type === 'word'
         ? (await import('../files.js')).word({ ...p, tables: rows }, 'v2')
@@ -297,7 +301,7 @@ async function download(type) {
       p.name +
       '-V' +
       (index.value + 1) +
-      (type === 'score' ? '-模拟评标' : '-质检报告') +
+      (type === 'score' ? '-得分明细' : '-质检报告') +
       (type === 'word' ? '.docx' : '.xlsx')
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
@@ -445,16 +449,6 @@ function select(i) {
       <button @click="step(0)">去上传文件</button>
     </div>
     <fieldset :disabled="busy">
-      <details v-show="a.step === 2" class="panel" :open="aiOpen">
-        <summary>高级选项 · 手动提取与核验</summary>
-        <Assistant
-          v-if="a.step === 2 || a.ai.job"
-          :state="a"
-          :library="library"
-          @run="startAI"
-          @preview="preview"
-        />
-      </details>
       <div v-if="a.step === 0 && revising" class="panel">
         选中原投标文件并替换，替换后请确认范围再复核。<button @click="revising = false">
           改为手动复核
@@ -523,34 +517,78 @@ function select(i) {
         @preview="preview"
       />
       <p v-if="a.step === 2 && entries.some((x) => x.status === '未识别')" class="danger">
-        还有待确认的要求，请在“招标要求解读”中处理。
+        还有待确认的要求，请在“招标要求提取”中处理。
       </p>
-      <button v-if="a.step === 2 && Rules" @click="center = !center">
-        {{ center ? '返回设置' : '规则中心' }}
-      </button>
-      <KeepAlive :key="'rules-' + tenderRevision">
-        <Rules
-          v-if="a.step === 2 && Rules"
-          v-model:request="ruleRequest"
-          :rules="a.rules"
-          :library="library"
-          :templates="templates"
-          :config="a.config"
-          :center="center"
-        />
-      </KeepAlive>
+      <section v-if="a.step === 2" class="panel">
+        <div class="bar">
+          <button
+            v-for="(label, key) in { 全量: '全面检查', 专项: '按类别检查', 自定义: '自定义检查' }"
+            :class="{ primary: a.config.mode === key }"
+            :aria-pressed="a.config.mode === key"
+            @click="a.config.mode = key"
+          >
+            {{ label }}
+          </button>
+          <select v-if="a.config.mode === '专项'" v-model="a.config.category" aria-label="专项类别">
+            <option v-for="c in categories">{{ c }}</option>
+          </select>
+        </div>
+        <p>
+          {{
+            a.config.mode === '全量'
+              ? '检查各类已勾选的规则和 AI 补充项。'
+              : a.config.mode === '专项'
+                ? '只检查当前类别中勾选的规则。'
+                : '只检查已启用的自定义规则，可在高级设置中添加。'
+          }}
+          数字表示已选项数 / 可选项数。
+        </p>
+        <ScopeCards :rules="a.rules" :config="a.config" />
+      </section>
+      <details
+        v-show="a.step === 2"
+        class="panel"
+        :open="aiOpen"
+        @toggle="!$event.target.open && (center = false)"
+      >
+        <summary>高级设置 · 规则中心、模板、自定义规则与 AI 配置</summary>
+        <details v-show="a.step === 2" class="panel" :open="aiOpen">
+          <summary>高级选项 · 手动提取与核验</summary>
+          <Assistant
+            v-if="a.step === 2 || a.ai.job"
+            :state="a"
+            :library="library"
+            @run="startAI"
+            @preview="preview"
+          />
+        </details>
+        <button v-if="a.step === 2 && Rules" @click="center = !center">
+          {{ center ? '返回设置' : '规则中心' }}
+        </button>
+        <KeepAlive :key="'rules-' + tenderRevision">
+          <Rules
+            v-if="a.step === 2 && Rules"
+            v-model:request="ruleRequest"
+            :rules="a.rules"
+            :library="library"
+            :templates="templates"
+            :config="a.config"
+            :center="center"
+          />
+        </KeepAlive>
+      </details>
       <section v-if="a.step === 2 && !Rules" class="panel">
         规则中心待接入。原版检查使用既有规则，不执行自定义条款。
       </section>
-      <section v-if="a.step === 2 && !center" class="panel">
-        <h3>本机 AI 补充检查</h3>
+      <details v-if="a.step === 2 && !center && available.length" class="panel">
+        <summary>本机 AI 补充检查 · 已选 {{ chosen.length }} / {{ available.length }}</summary>
         <p v-if="a.config.mode !== '全量'">专项和自定义模式仅执行相应的规则，不附加 AI 检查。</p>
         <template v-else
           ><p>取消原文对应的基础检查或排除该要求时，同一来源的 AI 检查也会跳过。</p>
           <DraftScope v-if="available.length" :drafts="available" />
           <p v-else>当前无可选 AI 检查项。</p></template
         >
-      </section>
+      </details>
       <div v-if="a.step <= 2" data-guide="run" class="bar panel">
         <button v-if="a.step > 0" @click="step(a.step - 1)">上一步</button>
         <template v-if="a.step === 0 && p.quickAudit"
@@ -569,7 +607,7 @@ function select(i) {
             :disabled="locked || !ready || (!selected.length && !chosen.length)"
             @click="start()"
           >
-            {{ a.task ? '确认范围并继续质检' : '确认范围并开始质检' }}
+            {{ a.task ? '确认范围并继续质检' : '开始智能质检' }}
           </button></template
         >
         <template v-if="sourceRows.length && !ready && a.step > 0">
@@ -578,11 +616,7 @@ function select(i) {
         </template>
         <Hint
           :term="
-            a.step === 0 && p.quickAudit
-              ? '一键全量质检'
-              : a.step < 2
-                ? '下一步'
-                : '确认范围并开始质检'
+            a.step === 0 && p.quickAudit ? '一键全量质检' : a.step < 2 ? '下一步' : '开始智能质检'
           "
         />
       </div>
@@ -597,14 +631,16 @@ function select(i) {
             V{{ i + 1 }} · {{ new Date(v.date).toLocaleString() }}
           </option>
         </select>
-        <b>引擎 {{ run.engine }} · 待处理 {{ run.items.filter(pending).length }} 条检查结果</b>
+        <b>待处理 {{ run.items.filter(pending).length }} 条检查结果</b>
         <span v-if="past">历史快照 · 只读</span>
         <span v-else-if="a.dirty">依据已变动 · 请重新检查</span>
-        <button @click="download('word')">Word</button
-        ><button @click="download('excel')">Excel</button
-        ><button @click="download('pdf')">打印 / PDF</button>
+        <template v-if="a.step === 5"
+          ><button @click="download('word')">Word</button
+          ><button @click="download('excel')">Excel</button
+          ><button @click="download('pdf')">打印 / PDF</button></template
+        >
       </div>
-      <div class="bar panel" v-if="a.step === 3 || a.step === 5">
+      <div class="bar panel" v-if="a.step === 5">
         <b>待处理构成</b>
         <span v-for="(n, s) in breakdown" class="badge" :class="s">{{ s }} {{ n }}</span>
         <small>按检查结果统计，可能多条指向同一处原文。</small>
@@ -648,12 +684,7 @@ function select(i) {
           </details>
         </section>
         <p class="panel" v-if="run.aiSummary">{{ run.aiSummary }}</p>
-        <Compare
-          v-if="a.step === 3 && run.coverage?.length"
-          :key="index"
-          :run="run"
-          @preview="preview"
-        /><Evidence
+        <Evidence
           v-if="run.items.length"
           :key="index"
           :items="run.items"
@@ -663,6 +694,15 @@ function select(i) {
           @preview="preview"
         />
         <section v-else class="panel">未返回问题，不能据此认定全部符合。</section>
+        <details class="panel" v-if="a.step === 3 && run.coverage?.length">
+          <summary>全部招投标逐条对照 · 含未检查要求</summary>
+          <Compare
+            v-if="a.step === 3 && run.coverage?.length"
+            :key="index"
+            :run="run"
+            @preview="preview"
+          />
+        </details>
       </template>
       <PrintReport
         v-if="printing"

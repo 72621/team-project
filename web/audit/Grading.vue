@@ -1,6 +1,6 @@
 <template>
   <div class="v2 grading-root">
-    <!-- 顶部风险与资格总览 -->
+    <ScoreHero :summary="summary" @export="$emit('export')" />
     <div v-if="riskSummary" class="risk-banner">
       <div class="risk-left">
         <span class="risk-label">资格与废标风险</span>
@@ -8,7 +8,6 @@
           {{ riskSummary.text }}
         </span>
       </div>
-      <button v-if="!sample" class="primary" @click="$emit('export')">导出评分表</button>
     </div>
 
     <Opportunities
@@ -21,13 +20,31 @@
     />
     <!-- 空态 -->
     <div v-if="!run || !run.scores || run.scores.length === 0" class="panel empty-state">
-      <p class="muted">暂无评分数据</p>
+      <template v-if="summary.rows.length"
+        ><h3>参考分明细</h3>
+        <table class="score-table">
+          <thead>
+            <tr>
+              <th>检查项</th>
+              <th>检查结果</th>
+              <th>计分（每项 1 分）</th>
+              <th>原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, i) in summary.rows" :key="i">
+              <td v-for="(cell, j) in row.slice(0, 4)" :key="j">{{ cell }}</td>
+            </tr>
+          </tbody>
+        </table></template
+      >
+      <p v-else>请补充评分依据或重新质检。</p>
     </div>
 
     <!-- 评分表格 -->
     <div v-else class="panel">
       <div class="panel-header">
-        <h3>模拟评标 · 合计 {{ total(run.scores) }}</h3>
+        <h3>评分明细</h3>
         <span v-if="!readonly" class="muted">人工分须在满分范围内，确认后计入</span>
       </div>
 
@@ -36,6 +53,7 @@
           <tr>
             <th class="col-name">评分项</th>
             <th class="col-max">满分</th>
+            <th>有效得分</th>
             <th class="col-auto">自动估分</th>
             <th class="col-range">原始区间</th>
             <th class="col-manual">人工调整</th>
@@ -63,6 +81,9 @@
               <span v-else>{{ score.max }}</span>
             </td>
 
+            <td>
+              <b>{{ actual(score) ?? '待核定' }}</b>
+            </td>
             <td class="col-auto">
               <span v-if="score.value === null || score.value === undefined" class="muted">—</span>
               <span v-else :class="{ 'text-warn': score.manual === undefined && score.reason }">
@@ -169,7 +190,10 @@
 import { computed, ref, watch } from 'vue'
 import Opportunities from './phase3/Opportunities.vue'
 import { allocate, difference as improveAmount } from './phase3/opportunities.js'
-import { total, pending } from './metrics.js'
+import ScoreHero from './ScoreHero.vue'
+import { scoreSummary } from './scoreSummary.js'
+const summary = computed(() => scoreSummary(props.run))
+import { actual, pending } from './metrics.js'
 
 const props = defineProps({
   run: { type: Object, required: true },

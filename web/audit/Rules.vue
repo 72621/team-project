@@ -154,21 +154,8 @@ function restore(r, item) {
 </script>
 <template>
   <section class="rules">
-    <h2>{{ center ? '规则中心' : '质检范围设置' }}</h2>
+    <h2>{{ center ? '规则中心' : '规则管理' }}</h2>
     <small>个人、企业和历史经验均保存在本机浏览器，未接入企业共享。</small>
-    <div v-if="!center" class="bar">
-      <button
-        v-for="m in ['全量', '专项', '自定义']"
-        :key="m"
-        :aria-pressed="config.mode === m"
-        @click="config.mode = m"
-      >
-        {{ m }}质检
-      </button>
-      <select v-if="config.mode === '专项'" v-model="config.category" aria-label="专项类别">
-        <option v-for="c in categories" :key="c">{{ c }}</option>
-      </select>
-    </div>
     <details>
       <summary>质检模板 · 追加至本项目</summary>
       <div class="bar">
@@ -237,7 +224,7 @@ function restore(r, item) {
         >
         <p v-if="r.conflict && !r.confirmed" role="alert">{{ r.conflict }}</p>
         <button v-if="!center && r.source" @click="merging = merging === r.id ? null : r.id">
-          合并
+          合并同类条款
         </button>
         <select
           v-if="merging === r.id"

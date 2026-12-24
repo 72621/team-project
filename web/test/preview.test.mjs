@@ -6,11 +6,11 @@ import { steps } from '../help.js'
 
 test('七步可浏览，预览只补充缺失的招标依据和质检结果', () => {
   const previews = (tender, run) => steps.filter((_, index) => isPreviewStep(index, tender, run))
-  const results = ['智能质检', '模拟评标', '质检报告', '整改复核']
-  assert.deepEqual(previews(false, false), ['招标要求解读', ...results])
+  const results = ['质检结果', '模拟评分', '导出报告', '整改复查']
+  assert.deepEqual(previews(false, false), ['招标要求提取', ...results])
   assert.deepEqual(previews(true, false), results)
   assert.deepEqual(previews(true, true), [])
-  assert.deepEqual(previews(false, true), ['招标要求解读'])
+  assert.deepEqual(previews(false, true), ['招标要求提取'])
 })
 
 test('连续切换预览复用本地示例，提供原文、评分、报告和整改对照', async (t) => {
