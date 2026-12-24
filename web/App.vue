@@ -1,4 +1,21 @@
 <script setup>
+import Easy from './Easy.vue'
+const easy = ref(true)
+function recordEasy(project) {
+  db.value.projects.push(project)
+  return save(false)
+}
+function returnEasy() {
+  go(0)
+  easy.value = true
+}
+function professional(id) {
+  easy.value = false
+  const project = db.value.projects.find((x) => x.id === id)
+  if (project) open(project, 4)
+  else go(0)
+}
+
 import Studio from './proposal/Studio.vue'
 import { prepare, changeDocs, locked } from './proposal/flow.js'
 import { cloudProject, nextDemo } from './audit/phase3/demo.js'
@@ -524,7 +541,8 @@ function showIssue(project, issue) {
 </script>
 <template>
   <input type="file" hidden multiple ref="files" accept=".pdf,.docx,.txt,.md" @change="read" />
-  <header>
+  <Easy v-show="easy" :record="recordEasy" :saved="saved" @professional="professional" />
+  <header v-if="!easy">
     <div class="wrap top">
       <button class="brand plain" @click="go(0)"><img src="/mark.svg" alt="" />标智通</button>
       <nav>
@@ -533,7 +551,8 @@ function showIssue(project, issue) {
         </button>
       </nav>
       <div class="tools">
-        <button class="share" @click="share"><Share2 />分享</button
+        <button @click="returnEasy()">简易版</button
+        ><button class="share" @click="share"><Share2 />分享</button
         ><button class="plain online" @click="modal = '网页体验版'"><i></i>网页体验版</button
         ><span class="separator"></span
         ><button class="plain" aria-label="帮助中心" title="帮助中心" @click="help.open()">
@@ -544,7 +563,7 @@ function showIssue(project, issue) {
     </div>
   </header>
   <HelpCenter ref="help" :current="current" @tour="guide.show(p ? 1 : 0)" />
-  <main class="wrap">
+  <main v-if="!easy" class="wrap">
     <Guide ref="guide" :home="page === 0" :load-demo="guideDemo" />
     <div v-if="page !== 0 && !p" class="page-intro help-only">
       {{ pages[current][0] }}<button @click="help.open()"><CircleHelp />使用说明</button>
