@@ -1,6 +1,6 @@
 <script setup>
 import Easy from './Easy.vue'
-const easy = ref(true)
+const easy = ref(window.location.hash !== '#workbench')
 function recordEasy(project) {
   db.value.projects.push(project)
   return save(false)
@@ -296,6 +296,11 @@ function open(x, n = 4, i = x.versions.length - 1) {
   switchTab(n, i)
   modal.value = ''
 }
+function openLatestReport(project) {
+  project.audit2.step = 5
+  project.audit2.selected = project.audit2.runs.length - 1
+  open(project, 4)
+}
 function pick(f) {
   filter.value = f
   selected.value = 0
@@ -569,10 +574,10 @@ function showIssue(project, issue) {
       {{ pages[current][0] }}<button @click="help.open()"><CircleHelp />使用说明</button>
     </div>
     <template v-if="page === 0">
-      <section class="hero">
+      <section class="hero workbench-hero">
         <div class="kicker"><span></span>中国联通　/　政企 AI 黑客松</div>
-        <h1>政企方案编制与投标质检</h1>
-        <p>{{ pages.工作台[0] }}</p>
+        <h1>今天想从哪一步开始？</h1>
+        <p>已有标书，直接上传质检。只有客户需求，也可以先编制方案。</p>
         <div class="row" style="flex-wrap: wrap">
           <button class="primary" @click="quick(true)"><Upload />快速质检</button>
           <button data-guide="create" @click="create(4)"><ShieldCheck />新建质检项目</button>
@@ -589,6 +594,8 @@ function showIssue(project, issue) {
         :projects="list"
         :library="db.library || []"
         @open="open($event, 4)"
+        @all="go(1)"
+        @report="openLatestReport"
         @create="create(4)"
         @demo="demo"
       />
@@ -1258,5 +1265,23 @@ function showIssue(project, issue) {
   body .project-tabs.steps button {
     font-size: 12px;
   }
+}
+</style>
+
+<style scoped>
+.workbench-hero {
+  background: url(/hero.svg) no-repeat right center / auto 94%, linear-gradient(105deg,#fff,#ffe8e5);
+  padding: 26px 3%;
+}
+.workbench-hero h1 { font-size: clamp(24px, 2.6vw, 32px); }
+@media(max-width:1100px) {
+  .workbench-hero { background-size: 44% auto, cover; background-position:right top,center; }
+  .workbench-hero p { max-width:58%; }
+}
+@media(max-width:760px) {
+  .workbench-hero { background:linear-gradient(110deg,#fff,#ffefec); padding:20px; }
+  .workbench-hero p { max-width:none; }
+  .workbench-hero .row button { width:100%; justify-content:center; }
+  .workbench-hero .shortcuts { flex-wrap:wrap; }
 }
 </style>
