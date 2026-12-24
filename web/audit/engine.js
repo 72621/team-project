@@ -1,5 +1,6 @@
 import { conditionText } from './parse.js'
 import { norm, readable, quantities, constraint, assess } from './score.js'
+import { matchesPersonnelRule, personnelEvidence, personnelRole } from './personnel.js'
 const OK = '符合要求',
   FAIL = '不符合要求',
   MISS = '证据不足',
@@ -254,53 +255,60 @@ function dateCheck(ctx) {
   if (!selected.length) emit(NEG, ASK, '未明确应核对的日期类型', [])
 }
 function personCheck(ctx) {
-  const { s, rows, tender, emit } = ctx
-  const manager = /项目经理|项目负责人/.test(s)
-  const roster = rows.filter((r) =>
-    (manager ? /项目经理|项目负责人/ : /人员|姓名|工程师|负责人/).test(context(r))
-  )
-  const credentials = rows.filter(
-    (r) => /证书|持证|资格证|职称|执业证/.test(context(r)) && !denied.test(r.text)
-  )
-  const personName = (r) =>
-    norm(r.text).match(
-      /(?:姓名|持证人|持有人|项目经理|项目负责人|人员)[:为]?([\u4e00-\u9fa5]{2,4}?)(?=持有|持证|具备|拥有|[,。;|(:]|$)/
-    )?.[1]
-  const people = unique(roster.map(personName))
+  const { s, rows, tender, emit, standard } = ctx
+  const role = personnelRole(s)
+  const { people, certificates, evidence: roster } = personnelEvidence(rows, role)
+  const category = /得分|计分|\d分(?!钟)/.test(standard) ? VIS : NEG
+  if (!people.size)
+    return emit(
+      category,
+      MISS,
+      roster.length
+        ? '已定位' + role + '相关材料，未能将姓名、岗位与本人证明对应，请核对人员表及附件'
+        : '未定位到' + role + '的姓名、岗位或对应证明',
+      roster,
+      '人员'
+    )
   const count = s.match(/(?:至少|不少于|配备)(\d+)(?:人|名)/)
   if (count)
     emit(
-      NEG,
-      !people.length ? MISS : people.length < +count[1] ? FAIL : OK,
-      '已定位人员 ' + people.length + '，要求 ' + count[1],
+      category,
+      people.size < +count[1] ? MISS : OK,
+      '已定位人员 ' + people.size + '，要求 ' + count[1],
       roster,
       '人员数量'
     )
   const required = unique(
     s.match(
-      /(?:一|二)级(?:注册)?建造师|注册安全工程师|高级工程师|网络工程师|信息系统项目管理师|pmp|cisp|itil|ccie|通信与广电|机电工程|电子信息/g
+      /(?:一|二)级(?:注册)?建造师|注册安全工程师|[中高]级工程师|网络工程师|信息系统项目管理师|pmp|cisp|itil|ccie|通信与广电|机电工程|电子信息/g
     ) || []
   )
   const baseline = dates(tender)
   const ref =
     byKind(baseline, '截止')[0] || byKind(baseline, '开标')[0] || dateTokens(ctx.standard)[0]
-  if (!people.length) return emit(NEG, MISS, '缺少可对应的人员姓名和岗位', roster, '人员')
-  for (const name of people) {
-    const matched = credentials.filter(
-      (r) => personName(r) === name || (!personName(r) && norm(r.text).includes(name))
-    )
-    const evidence = unique([...roster.filter((r) => personName(r) === name), ...matched])
+  for (const [name, refs] of people) {
+    const matched = (certificates.get(name) || []).filter((r) => !denied.test(r.text))
+    const evidence = unique([...refs, ...matched])
     const id = '人员/' + name
     if (!matched.length) {
-      emit(NEG, MISS, name + ' 缺少本人对应证书，其他人员证书不可替代', evidence, id)
+      emit(category, MISS, name + ' 缺少本人对应证书，其他人员证书不可替代', evidence, id)
+      continue
+    }
+    if (category === VIS || /中级工程师.*高级工程师|高级工程师.*中级工程师/.test(standard)) {
+      emit(category, ASK, name + ' 的证书等级、专业及适用分档需人工核对', evidence, id)
       continue
     }
     const certs = matched.filter((r) => required.every((k) => norm(r.text).includes(k)))
     if (!certs.length) {
+      const conflict = matched.some((r) =>
+        /[一二]级(?:注册)?建造师|[初中高]级工程师|项目管理师|网络工程师/.test(norm(r.text))
+      )
       emit(
-        NEG,
-        FAIL,
-        name + ' 证书类型、专业或等级与 ' + required.join('、') + ' 不符',
+        category,
+        conflict ? FAIL : MISS,
+        name +
+          (conflict ? ' 证书记载与要求不符，要求为' : ' 未找到明确记载，要求为') +
+          required.join('、'),
         evidence,
         id
       )
@@ -814,15 +822,16 @@ export function check(rule, bidRows, tenderRows = []) {
       [/一级标题/, /一级标题/],
       [/评分|评标|最高分档/, /\d分(?!钟|贝)/],
       [/证明材料/, /须提供|必须提供|证明材料/],
-      [/项目经理/, /项目经理|项目负责人/],
-      [/人员|证书/, /证书|人员|资格证/],
       [/检测报告/, /检测报告|实测/],
       [/技术参数|技术应答/, /带宽|吞吐量|延迟|时延|功耗|内存|技术参数/],
       [/商务要求/, /付款|质保|保修|交付|工期|服务期|响应时间/],
       [/企业资格|资质|资格审查/, /资质|资格|营业执照/],
       [/设备品牌|设备数量/, /品牌|型号|设备数量/],
     ]
-    const pattern = topics.find(([name]) => name.test(rule.name))?.[1]
+    const pattern =
+      rule.category === '人员'
+        ? { test: (text) => matchesPersonnelRule(rule.name, text) }
+        : topics.find(([name]) => name.test(rule.name))?.[1]
     if (pattern) {
       const matched = unique(tenderRows.filter((r) => readable(r) && pattern.test(norm(r.text))))
       if (matched.length) {
@@ -966,11 +975,13 @@ export function check(rule, bidRows, tenderRows = []) {
         const rating = source ? assess(source, rows) : null
         if (!rating) visibility(ctx)
         else {
-          const content = rating.evidence.some(
-            (r) =>
-              norm(r.text).replace(norm(rating.name), '').replace(/[:。]/g, '').length >= 2 &&
-              !denied.test(r.text)
-          )
+          const content =
+            !rating.needsProof &&
+            rating.evidence.some(
+              (r) =>
+                norm(r.text).replace(norm(rating.name), '').replace(/[:。]/g, '').length >= 2 &&
+                !denied.test(r.text)
+            )
           emit(
             VIS,
             content ? OK : MISS,

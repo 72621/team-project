@@ -47,7 +47,15 @@ class Request(BaseModel):
             if len({r.id for r in self.requirements}) != len(self.requirements):
                 raise ValueError("重复规则标识")
             for r in self.requirements:
-                if (not r.confirmed and not (self.automatic and self.config.mode == "local")) or not r.id or r.sourceId not in source:
+                automatic = self.automatic and (
+                    self.config.mode == "local"
+                    or (self.config.mode == "online" and self.config.authorize)
+                )
+                if (
+                    (not r.confirmed and not automatic)
+                    or not r.id
+                    or r.sourceId not in source
+                ):
                     raise ValueError("须先确认原文")
                 validate_source(r, source[r.sourceId])
 
@@ -156,8 +164,13 @@ class Queue:
         config = r.config
         extracting = r.stage == "extract"
         item = r.tender[i] if extracting else r.requirements[i]
-        blocks = [] if extracting else index.search(item)
-        prompt = extract_prompt(item) if extracting else verify_prompt(item, blocks)
+        online = config.mode == "online"
+        blocks = [] if extracting else index.search(item, limit=10 if online else 5)
+        prompt = (
+            extract_prompt(item)
+            if extracting
+            else verify_prompt(item, blocks, strict=online)
+        )
         data = dict(
             inputId=item.id,
             candidates=[b.id for b in blocks],
@@ -204,7 +217,7 @@ class Queue:
                     else:
                         proposal = Decision.model_validate(raw)
                         data["modelDecision"] = proposal.model_dump()
-                        decision = evaluate(item, proposal, blocks)
+                        decision = evaluate(item, proposal, blocks, strict=online)
                         data.update(
                             decision=decision.model_dump(),
                             score=score(item.formula, decision.status, decision.count),
@@ -214,6 +227,8 @@ class Queue:
                             "INSERT OR REPLACE INTO cache VALUES(?,?)", (key, dump(raw))
                         )
                     break
+                except providers.ProviderError:
+                    raise
                 except Exception as exc:
                     cached = []
                     if attempt == config.retries:
@@ -276,7 +291,12 @@ class Queue:
         except Exception as exc:
             self.sql(
                 "UPDATE jobs SET state='failed',error=? WHERE id=? AND state='running'",
-                (type(exc).__name__, job),
+                (
+                    str(exc)
+                    if isinstance(exc, providers.ProviderError)
+                    else type(exc).__name__,
+                    job,
+                ),
             )
         finally:
             with self.lock:

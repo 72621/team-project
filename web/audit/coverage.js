@@ -2,6 +2,8 @@ import { sourceKey } from './phase3/coverageStats.js'
 import { builtins, clauses, extract, custom, conditionText } from './parse.js'
 import { select } from './engine.js'
 
+export const coverageVersion = 3
+
 // Positive evidence is required for a project-specific default. Manually enabled
 // rules, library rules and user edits retain their own execution settings.
 const triggers = [
@@ -24,11 +26,6 @@ const triggers = [
   [/逐点响应/, /逐点|逐条|偏离表/],
   [/一级标题/, /一级标题|章节标题/],
   [/证明材料/, /证明材料|须提供.*证明/],
-  [/项目经理职称/, /项目经理.*职称/],
-  [/项目经理/, /项目经理|项目负责人/],
-  [/人员数量/, /人员数量|专业人员|配备.*人/],
-  [/证书有效期/, /(?:项目经理|人员|执业|建造师).*证书|资格证书/],
-  [/人员|证书/, /人员.*证书|资格证|执业证/],
   [/设备品牌/, /品牌|型号/],
   [/设备数量/, /设备数量|设备共/],
   [/检测报告型号/, /检测报告.*型号|型号.*检测报告/],
@@ -108,6 +105,16 @@ export function applicableRules(tender, rules, bid) {
       (!r.enabled && !r.applicability)
     )
       return r
+    // Extracted personnel clauses already check the role, count, credential and dates together.
+    // Do not expand each of the six generic defaults over the same set of people again.
+    if (r.category === '人员')
+      return {
+        ...r,
+        enabled: false,
+        applicability: rules.some((x) => x.origin === '招标' && x.category === '人员' && !x.retired)
+          ? '按招标人员条款逐项核验，可手动追加'
+          : '未找到人员资质要求，可手动启用',
+      }
     const pattern = triggers.find(([name]) => name.test(r.name))?.[1]
     const applicable = r.category === '文字' || !!pattern?.test(text)
     const cross = /一致性/.test(r.name)
@@ -162,9 +169,10 @@ export function matrix(tender, rules, config, items) {
       if (!suggestions.has(k)) suggestions.set(k, [])
       suggestions.get(k).push(item)
     }
-    const id = item.rule.id
-    if (!results.has(id)) results.set(id, [])
-    results.get(id).push(item)
+    for (const id of item.ruleIds || [item.rule.id]) {
+      if (!results.has(id)) results.set(id, [])
+      results.get(id).push(item)
+    }
     if (item.rule.origin === '内置' && item.rule.source && item.status === '不符合要求') {
       const key = sourceKey(item.rule.source)
       if (!conflicts.has(key)) conflicts.set(key, [])

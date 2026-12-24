@@ -1,5 +1,6 @@
 import { bandwidthUnits, normalizeRates, boundBefore, compareBound } from './measurement.js'
 import { conditionText } from './parse.js'
+import { personnelEvidence, personnelRole, personnelTopic } from './personnel.js'
 
 // Scoring and audit share the same unit conversions. Never treat “分钟” as points.
 export const norm = (s) =>
@@ -8,11 +9,11 @@ export const norm = (s) =>
       .normalize('NFKC')
       .replace(/\s+/g, '')
   ).toLowerCase()
+// A body paragraph explaining what to do on recognition failure is not an OCR error.
+const failure =
+  /^(?:第\s*\d+\s*页\s*[·:：]?\s*)?(?:扫描件$|(?:正文|图片|文本|ocr|页面)?(?:无法识别|未识别|解析失败|失败|空白页|识别失败)(?:$|[ ，,。:：；;]))/i
 export const readable = (r) =>
-  typeof r?.text === 'string' &&
-  !!r.text.trim() &&
-  !/无法识别|未识别|解析失败|ocr失败|空白页|识别失败|^扫描件$/i.test(r.text) &&
-  !r.error
+  typeof r?.text === 'string' && !!r.text.trim() && !failure.test(r.text.trim()) && !r.error
 const units = {
   分钟: ['时', 60],
   小时: ['时', 3600],
@@ -122,6 +123,7 @@ const points = /(\d+(?:\.\d+)?)分(?!钟|贝|米)/g
 function parseLine(source) {
   const text = norm(source.text)
   if (!/\d分(?!钟|贝|米)/.test(text)) return null
+  if (/^\(?\d+(?:\.\d+)?分\)?$/.test(text)) return null
   if (/^(?:总计|合计|总分|满分为|小计)/.test(text)) return null
   const name =
     source.text
@@ -218,10 +220,14 @@ export function assess(source, bidRows) {
     const k = topics.find((k) => text.includes(k))
     if (k) keywords.push(k)
   }
-  const evidence = bidRows.filter(readable).filter((r) => {
-    const content = norm((r.chapter || '') + r.text)
-    return content.includes(norm(name)) || keywords.some((k) => content.includes(k))
-  })
+  const rows = bidRows.filter(readable)
+  const staff = personnelTopic(text) && personnelEvidence(rows, personnelRole(text))
+  const evidence = staff
+    ? staff.evidence
+    : rows.filter((r) => {
+        const content = norm((r.chapter || '') + r.text)
+        return content.includes(norm(name)) || keywords.some((k) => content.includes(k))
+      })
   const finish = (value, reason, advice, range = '') => ({
     name,
     source,
@@ -239,6 +245,8 @@ export function assess(source, bidRows) {
     return missing('缺少经核实的其他报价、基准价或完整价格公式，暂无法计算')
   if (max === null) return missing('未明确单项满分，无法确定上限')
   if (!evidence.length) return missing('未定位到评分证据')
+  if (staff && !staff.people.size)
+    return unverified('人员姓名和本人证明未能对应，不能按标题或表格行数计分')
   const subjective =
     /主观|酌情|综合评价|评委|针对性|优良|优得|合理|可行性|[优良差](?:档|秀|\d)|[0-9][~至—-][0-9]+分/.test(
       text
@@ -337,7 +345,7 @@ export function assess(source, bidRows) {
       : '已达到列明上限，仍需核对原件'
   )
 }
-export function score(tenderRows, bidRows) {
+export function score(tenderRows, bidRows, linked) {
   const items = new Map()
   for (const row of tenderRows.filter(readable)) {
     const key = scoreKey(row)
@@ -347,7 +355,7 @@ export function score(tenderRows, bidRows) {
       previous.sources.push(row)
       continue
     }
-    const result = assess(row, bidRows)
+    const result = assess(row, linked ? [...(linked.get(key)?.values() || [])] : bidRows)
     if (result) items.set(key, result)
   }
   return [...items.values()]

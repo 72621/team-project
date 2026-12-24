@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, nextTick } from 'vue'
 import { asText, revise } from '../proposal/flow.js'
+import { sameRow } from './evidence.js'
 
 const props = defineProps({ project: Object })
 const emit = defineEmits(['recheck'])
@@ -15,12 +16,12 @@ const chosen = ref(),
 function select(d, row) {
   chosen.value = d
   draft.value = d ? asText([d]) : ''
-  const pos = d?.rows.findIndex((r) => r.loc === row?.loc && r.text === row?.text)
+  const pos = d?.rows.findIndex((r) => sameRow(r, row))
   if (pos >= 0)
     nextTick(() => {
       const start = d.rows.slice(0, pos).reduce((n, r) => n + r.text.length + 1, 0)
       area.value.focus()
-      area.value.setSelectionRange(start, start + row.text.length)
+      area.value.setSelectionRange(start, start + d.rows[pos].text.length)
       area.value.scrollTop = Math.max(0, (pos - 2) * 25)
     })
 }
@@ -31,10 +32,7 @@ function open(item) {
   const match =
     row &&
     docs.value.find(
-      (d) =>
-        d.name === row.file &&
-        d.kind === row.kind &&
-        d.rows.some((r) => r.text === row.text && r.loc === row.loc)
+      (d) => d.name === row.file && d.kind === row.kind && d.rows.some((r) => sameRow(r, row))
     )
   select(match || docs.value[0], row)
   box.value.showModal()

@@ -1,7 +1,7 @@
 import { clone, init, documentOf, split } from '../audit/run.js'
 import { clauses } from '../audit/parse.js'
 import { invalidate, initialAI } from '../audit/ai.js'
-import { applicableRules, clauseKey, projectRules } from '../audit/coverage.js'
+import { applicableRules, clauseKey, coverageVersion, projectRules } from '../audit/coverage.js'
 import { sourceKey } from '../audit/phase3/coverageStats.js'
 import { api } from '../browser.js'
 
@@ -73,10 +73,10 @@ export function changeDocs(p, docs, reason) {
   a.docs = docs
   const { tender, bid } = split(docs)
   a.rules =
-    changed || !a.rules.length
+    changed || !a.rules.length || a.coverageVersion !== coverageVersion
       ? projectRules(tender, a.rules, bid)
       : applicableRules(tender, a.rules, bid)
-  a.coverageVersion = 2
+  a.coverageVersion = coverageVersion
   if (reason) {
     a.step = 0
     p.quickAudit = false

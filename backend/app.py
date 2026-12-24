@@ -56,6 +56,7 @@ def config():
     return dict(
         local=providers.endpoint("local"),
         online=providers.endpoint("online"),
+        configured=bool(providers.token("online")),
         builtin=(providers.MODELS / "qwen.gguf").is_file()
         and find_spec("llama_cpp") is not None,
         vectors=all(
@@ -78,6 +79,8 @@ def test(settings: providers.Settings):
         if data.get("ok") is not True:
             raise ValueError()
         return {"status": "连接及 JSON 推理正常", "usage": usage}
+    except providers.ProviderError as e:
+        raise HTTPException(422, str(e)) from e
     except Exception as e:
         raise HTTPException(422, "连接或推理失败：" + type(e).__name__)
 
@@ -87,7 +90,9 @@ def outline(body: providers.Outline):
     try:
         return providers.outline(body)
     except Exception as e:
-        raise HTTPException(422, "本机起草未完成，请检查模型或保留模板原稿 · " + type(e).__name__)
+        raise HTTPException(
+            422, "本机起草未完成，请检查模型或保留模板原稿 · " + type(e).__name__
+        )
 
 
 @app.post("/ai/documents")
@@ -112,8 +117,13 @@ def create(body: Request):
 
 
 @app.get("/ai/tasks/{job}")
-def get(job: str):
-    return app.state.queue.get(job, True)
+def get(job: str, progress: bool = False):
+    queue = app.state.queue
+    if progress:
+        status = queue.get(job)
+        if status["state"] != "done":
+            return status
+    return queue.get(job, True)
 
 
 @app.post("/ai/tasks/{job}/{action}")

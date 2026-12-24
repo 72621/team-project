@@ -2,7 +2,7 @@ import { includeStandards } from './standards.js'
 import { coverageSnapshot } from './phase3/coverageStats.js'
 import { opportunitySnapshot } from './phase3/opportunities.js'
 import { documentRows } from './clean.js'
-import { addAI } from './ai.js'
+import { addAI, signature as documentSignature } from './ai.js'
 import { matrix } from './coverage.js'
 import { pending } from './metrics.js'
 import { api } from '../browser.js'
@@ -119,7 +119,8 @@ export function compare(old, items) {
 export async function execute(state, plugins, progress = () => {}, stop = () => false) {
   const { engine, scorer } = plugins
   const start = performance.now()
-  const { docs, runs, rules, config } = state
+  const { docs, runs, config } = state
+  const rules = plugins.rules || state.rules
   const { tender, bid } = split(docs)
   const files = docs.map((d) => ({
     name: d.name,
@@ -133,13 +134,19 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     scores = []
   if (!tender.length || !bid.length)
     throw Error('请提供可读的招标文件和投标材料，未识别的文件不能判定通过。')
+  const primary = plugins.autoAI?.primary ? plugins.autoAI : null
+  if (primary && primary.job.signature !== documentSignature(docs))
+    throw Error('材料已变化，请重新核验')
   if (engine) {
-    const selected = engine.select(rules, config)
+    const done = new Set(primary?.results.map((x) => x.inputId))
+    const covered = new Set(primary?.drafts.flatMap((d) => d.ruleIds))
+    const selected = engine.select(rules, config).filter((r) => !covered.has(r.id))
     if (!selected.length && !plugins.autoAI?.results?.length) throw Error('请先启用适用规则')
     const signature = JSON.stringify([
       docs.map((d) => [d.id, d.kind, d.rows.length]),
       rules,
       config,
+      [...covered],
     ])
     if (state.task?.signature !== signature)
       state.task = { signature, next: 0, items: [], elapsed: 0 }
@@ -172,9 +179,29 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     }
     if (stop()) return null
     items = clone(task.items)
+    for (const draft of primary?.drafts || []) {
+      if (done.has(draft.id)) continue
+      const rule = rules.find((r) => r.id === draft.ruleIds[0])
+      items.push({
+        ...missing(rule, '在线核验或引文校验失败，请核实原文'),
+        ruleIds: draft.ruleIds,
+        evidence: [rule.source],
+      })
+    }
   } else items = await basic(tender, bid)
-  if (scorer) scores = await scorer.score(tender, bid)
+  if (scorer && !primary) scores = await scorer.score(tender, bid)
   addAI(plugins.autoAI ? { ...state, ai: plugins.autoAI } : state, items, scores)
+  if (scorer && primary) {
+    const linked = new Map()
+    for (const item of items) {
+      if (!item.ai) continue
+      const key = scorer.scoreKey(item.rule.source)
+      if (!linked.has(key)) linked.set(key, new Map())
+      for (const e of item.evidence)
+        if (e.kind !== '招标文件' && !e.hint) linked.get(key).set(e.id, e)
+    }
+    scores = scorer.score(tender, [], linked)
+  }
   includeStandards(config, tender, scores)
   if (gaps.length) {
     for (const i of items)
@@ -218,7 +245,7 @@ export async function execute(state, plugins, progress = () => {}, stop = () => 
     files,
     coverage: matrix(tender, rules, config, items),
     diff,
-    rules: [...rules, ...items.filter((i) => i.ai).map((i) => i.rule)],
+    rules: [...rules, ...items.filter((i) => i.ai && !i.ruleIds).map((i) => i.rule)],
     ai: items.some((i) => i.ai || i.aiSupport)
       ? { mode: ai.job.mode, stats: ai.job.stats, history: ai.history || [] }
       : null,

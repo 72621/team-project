@@ -1,6 +1,12 @@
 param([switch]$Setup,[switch]$Models,[switch]$Build,[switch]$Check,[int]$Port=8765,[string]$TeamAddress="")
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+if (-not $env:DEEPSEEK_API_KEY) {
+    $env:DEEPSEEK_API_KEY = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','User')
+    if (-not $env:DEEPSEEK_API_KEY) {
+        $env:DEEPSEEK_API_KEY = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','Machine')
+    }
+}
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 function Invoke-PhaseTool([string]$program,[string[]]$arguments) {
     & $program @arguments
